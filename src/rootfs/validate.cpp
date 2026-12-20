@@ -404,7 +404,10 @@ struct Program {
 };
 
 Program readProgram(const ElfImage& image, bool dependencies) {
-    Program result{.type = image.type(), .has_entry = image.hasEntry(), .interp = image.interp()};
+    Program result{.type = image.type(),
+                   .has_entry = image.hasEntry(),
+                   .interp = image.interp(),
+                   .needed = {}};
     if (dependencies && image.dynamic().p_type == PT_DYNAMIC) {
         result.needed = DynamicTable(image).sonames();
     }

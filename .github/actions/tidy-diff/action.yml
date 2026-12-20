@@ -43,7 +43,9 @@ runs:
         sudo apt-get install -y "clang-tidy-${{ inputs.clang-tidy-version }}"
         clang-tidy-${{ inputs.clang-tidy-version }} --version
         ln -sf "$(command -v clang-tidy-${{ inputs.clang-tidy-version }})" /usr/local/bin/clang-tidy
-        TIDY_DIFF=$(find /usr -name 'clang-tidy-diff.py' 2>/dev/null | head -1)
+        # Prefer the diff script shipped with the installed version.
+        TIDY_DIFF=$(find /usr/lib/llvm-${{ inputs.clang-tidy-version }} -name 'clang-tidy-diff.py' 2>/dev/null | head -1)
+        [ -n "$TIDY_DIFF" ] || TIDY_DIFF=$(find /usr -name 'clang-tidy-diff.py' 2>/dev/null | head -1)
         test -n "$TIDY_DIFF"
         echo "TIDY_DIFF=$TIDY_DIFF" >> "$GITHUB_ENV"
 
@@ -63,6 +65,11 @@ runs:
         set -euo pipefail
         base="${{ inputs.base }}"
         git fetch --no-tags --prune --depth=1 origin "${base#origin/}"
+        # A push to the base branch has no merge base with itself: nothing to diff.
+        if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/${base#origin/}")" ]; then
+          echo "HEAD is ${base}, no changed lines to check"
+          exit 0
+        fi
         neg=''
         for d in ${{ inputs.exclude-dirs }}; do
           neg="$neg(?!.*$d/)"
