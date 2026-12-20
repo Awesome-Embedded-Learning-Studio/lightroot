@@ -1,0 +1,44 @@
+name: 'doxygen-lint'
+description: >
+  用仓内 tools/doxygen/lint.py 检查头文件的 Doxygen 注释(文件头、标签、行宽、人称与时态)。
+  默认检查 paths 下全部受版本管理的头文件;mode=diff 时只查改动过的文件。有问题即失败。
+inputs:
+  paths:
+    description: '要检查的目录(空格分隔)'
+    required: false
+    default: 'src'
+  mode:
+    description: "'all'(默认)或 'diff'(只查改动过的文件)"
+    required: false
+    default: 'all'
+  base:
+    description: 'diff 模式的对比基线'
+    required: false
+    default: 'origin/main'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Run doxygen linter'
+      shell: bash
+      run: |
+        set -euo pipefail
+        LINT="$GITHUB_WORKSPACE/tools/doxygen/lint.py"
+        if [ "${{ inputs.mode }}" = 'diff' ]; then
+          base="${{ inputs.base }}"
+          git fetch --no-tags --prune --depth=1 origin "${base#origin/}"
+          mapfile -t changed < <(git diff --name-only --diff-filter=ACMRT \
+            "${base}..." -- ${{ inputs.paths }} '*.h' '*.hpp' | grep -E '\.(h|hpp)$' || true)
+          if [ ${#changed[@]} -eq 0 ]; then
+            echo 'no headers changed'
+            exit 0
+          fi
+          python3 "$LINT" --files "${changed[@]}"
+        else
+          mapfile -t headers < <(git ls-files -- ${{ inputs.paths }} | grep -E '\.(h|hpp)$')
+          if [ ${#headers[@]} -eq 0 ]; then
+            echo 'no headers to check'
+            exit 0
+          fi
+          python3 "$LINT" --files "${headers[@]}"
+        fi

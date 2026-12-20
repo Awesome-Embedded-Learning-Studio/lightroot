@@ -1,0 +1,18 @@
+[source]
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/x86-64/tarballs/x86-64--glibc--stable-2025.08-1.tar.xz"
+bytes = 93215060
+sha256 = "760acd5c3159448b618e237b61935335baada74fe0cdc0d7611826cb49b41c8c"
+directory = "x86-64--glibc--stable-2025.08-1"
+
+[toolchain]
+architecture = "x86_64"
+cross_prefix = "bin/x86_64-buildroot-linux-gnu-"
+sysroot = "x86_64-buildroot-linux-gnu/sysroot"
+
+# Patterns are relative to the SDK sysroot. Later layers can replace these files.
+[runtime]
+files = ["lib/*.so.[0-9]*", "usr/lib/*.so.[0-9]*"]
+exclude = ["lib/*.py", "usr/lib/*.py"]
+
+[runtime.links]
+"/lib64/ld-linux-x86-64.so.2" = "../lib/ld-linux-x86-64.so.2"

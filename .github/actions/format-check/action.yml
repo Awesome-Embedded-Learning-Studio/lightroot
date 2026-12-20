@@ -1,0 +1,66 @@
+name: 'format-check'
+description: >
+  clang-format 检查,版本固定。默认检查全部受版本管理的 C/C++ 源文件;diff-only 模式只查相对
+  base 分支改动过的文件。出错即失败。
+inputs:
+  clang-format-version:
+    description: 'clang-format 版本'
+    required: false
+    default: '19.1.7'
+  paths:
+    description: '要检查的路径(空格分隔),默认全部 C/C++ 源文件'
+    required: false
+    default: ''
+  diff-only:
+    description: "'true' 时只检查相对 base 改动过的文件"
+    required: false
+    default: 'false'
+  base:
+    description: 'diff-only 模式的对比基线'
+    required: false
+    default: 'origin/main'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Install pinned clang-format'
+      shell: bash
+      run: |
+        python3 -m pip install --quiet "clang-format==${{ inputs.clang-format-version }}"
+        clang-format --version
+
+    - name: 'Collect target files'
+      id: files
+      shell: bash
+      run: |
+        set -euo pipefail
+        patterns=( '*.c' '*.h' '*.cpp' '*.hpp' '*.cc' '*.hh' '*.cxx' '*.ino' )
+        if [ "${{ inputs.diff-only }}" = 'true' ]; then
+          base="${{ inputs.base }}"
+          git fetch --no-tags --prune --depth=1 origin "${base#origin/}"
+          mapfile -t changed < <(git diff --name-only --diff-filter=ACMRT \
+            "${base}..." -- ${{ inputs.paths }} "${patterns[@]}" || true)
+        else
+          mapfile -t changed < <(git ls-files -- ${{ inputs.paths }} "${patterns[@]}")
+        fi
+        if [ ! -f .clang-format ]; then
+          echo '::error::missing .clang-format in the repository root'
+          exit 1
+        fi
+        if [ ${#changed[@]} -eq 0 ]; then
+          echo 'no C/C++ files to check'
+        fi
+        {
+          printf 'files<<__EOF__\n'
+          printf '%s\n' "${changed[@]}"
+          printf '__EOF__\n'
+        } >> "$GITHUB_OUTPUT"
+
+    - name: 'clang-format --dry-run --Werror'
+      shell: bash
+      run: |
+        set -euo pipefail
+        files="${{ steps.files.outputs.files }}"
+        [ -z "${files//[$' \t\n']}" ] && { echo 'nothing to check'; exit 0; }
+        # shellcheck disable=SC2086
+        clang-format --dry-run --Werror --style=file $files

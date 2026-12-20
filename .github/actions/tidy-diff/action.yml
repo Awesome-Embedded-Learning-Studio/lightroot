@@ -1,0 +1,86 @@
+name: 'tidy-diff'
+description: >
+  clang-tidy 检查,只对相对 base 分支改动过的行报告问题。先执行配置与构建命令导出
+  compile_commands.json,再跑 clang-tidy-diff。默认只报告不阻断。
+inputs:
+  clang-tidy-version:
+    description: 'clang-tidy 大版本'
+    required: false
+    default: '19'
+  configure-command:
+    description: '生成 build 目录与 compile_commands.json 的配置命令'
+    required: true
+  build-command:
+    description: '构建命令,可为空'
+    required: false
+    default: ''
+  build-dir:
+    description: 'compile_commands.json 所在目录'
+    required: false
+    default: 'build'
+  base:
+    description: '对比基线'
+    required: false
+    default: 'origin/main'
+  warnings-as-errors:
+    description: '留空只报告不阻断;填检查名列表则阻断'
+    required: false
+    default: ''
+  exclude-dirs:
+    description: 'diff 排除目录(空格分隔)'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Install pinned clang-tidy'
+      shell: bash
+      run: |
+        set -euo pipefail
+        wget -q https://apt.llvm.org/llvm.sh
+        sudo bash llvm.sh ${{ inputs.clang-tidy-version }}
+        sudo apt-get install -y "clang-tidy-${{ inputs.clang-tidy-version }}"
+        clang-tidy-${{ inputs.clang-tidy-version }} --version
+        ln -sf "$(command -v clang-tidy-${{ inputs.clang-tidy-version }})" /usr/local/bin/clang-tidy
+        # Prefer the diff script shipped with the installed version.
+        TIDY_DIFF=$(find /usr/lib/llvm-${{ inputs.clang-tidy-version }} -name 'clang-tidy-diff.py' 2>/dev/null | head -1)
+        [ -n "$TIDY_DIFF" ] || TIDY_DIFF=$(find /usr -name 'clang-tidy-diff.py' 2>/dev/null | head -1)
+        test -n "$TIDY_DIFF"
+        echo "TIDY_DIFF=$TIDY_DIFF" >> "$GITHUB_ENV"
+
+    - name: 'Configure and build (export compile_commands.json)'
+      shell: bash
+      run: |
+        set -euo pipefail
+        ${{ inputs.configure-command }}
+        if [ -n "${{ inputs.build-command }}" ]; then
+          ${{ inputs.build-command }}
+        fi
+        test -f "${{ inputs.build-dir }}/compile_commands.json"
+
+    - name: 'clang-tidy-diff on changed lines only'
+      shell: bash
+      run: |
+        set -euo pipefail
+        base="${{ inputs.base }}"
+        # Update the remote-tracking ref explicitly: a bare "fetch origin main"
+        # only moves FETCH_HEAD.
+        git fetch --no-tags --prune origin "+refs/heads/${base#origin/}:refs/remotes/${base}"
+        # A push to the base branch has no merge base with itself: nothing to diff.
+        if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/${base#origin/}")" ]; then
+          echo "HEAD is ${base}, no changed lines to check"
+          exit 0
+        fi
+        neg=''
+        for d in ${{ inputs.exclude-dirs }}; do
+          neg="$neg(?!.*$d/)"
+        done
+        regex="^$neg.*\.(c|cc|cpp|cxx|h|hh|hpp)$"
+        wae=''
+        if [ -n "${{ inputs.warnings-as-errors }}" ]; then
+          wae="-warnings-as-errors=${{ inputs.warnings-as-errors }}"
+        fi
+        git diff -U0 "${base}..." \
+          | python3 "$TIDY_DIFF" -p1 -quiet \
+              -path "${{ inputs.build-dir }}" -regex "$regex" $wae

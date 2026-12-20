@@ -1,83 +1,60 @@
-# .clang-format — lightroot formatting rules.
-# Ported from the CFDesktop LLVM baseline. clangd reads this automatically;
-# run `clang-format -i` to apply. Aligns with AGENT.md "Code Style".
-
-# Base style: LLVM (clean, modern).
+# lightroot .clang-format | clang-format >= 19
+# CI 用的版本写在 .github/actions/format-check/action.yml 里,本地结果与 CI 不一致时以 CI 为准。
+---
 BasedOnStyle: LLVM
-
-# Indentation.
-IndentWidth: 4
-UseTab: Never
+Standard: Latest               # 只影响格式化判断;语言标准由 CMake 声明(C++23)
 ColumnLimit: 100
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ContinuationIndentWidth: 4
 
-# Braces: attached ({ on the statement line).
+# 大括号:K&R 附加式
 BreakBeforeBraces: Attach
 
-# Pointer/reference alignment: left (int* a).
+# 指针/引用:左贴(int* p)
 PointerAlignment: Left
 DerivePointerAlignment: false
 
-# Return type and function name on the same line.
-AlwaysBreakAfterReturnType: None
-AlwaysBreakTemplateDeclarations: No
+# 类内布局
+AccessModifierOffset: -4       # public: 落列 0
+NamespaceIndentation: None
+FixNamespaceComments: true
 
-# Preprocessor directive indentation: after the hash.
-IndentPPDirectives: AfterHash
+# include:默认保序(教学仓依赖讲解顺序);产品仓可覆盖为 Regroup + 三级 Categories
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
 
-# Binary/ternary operator wrapping.
-BreakBeforeBinaryOperators: None
-BreakBeforeTernaryOperators: true
-
-# No alignment of consecutive assignments/declarations.
-AlignConsecutiveAssignments: false
-AlignConsecutiveDeclarations: false
-
-# Spaces.
-SpaceAfterCStyleCast: false
-SpaceAfterLogicalNot: false
-SpaceAfterTemplateKeyword: true
-SpaceBeforeParens: ControlStatements
-SpaceInEmptyParentheses: false
-SpacesInParentheses: false
-SpacesInSquareBrackets: false
-SpacesInContainerLiterals: false
-SpaceBeforeAssignmentOperators: true
-SpaceBeforeCpp11BracedList: false
-
-# Alignment.
-AlignAfterOpenBracket: Align
-AlignEscapedNewlines: Left
-AlignOperands: true
-AlignTrailingComments: true
-
-# Allow arguments/parameters on the next line.
-AllowAllArgumentsOnNextLine: true
-AllowAllConstructorInitializersOnNextLine: true
-AllowAllParametersOfDeclarationOnNextLine: true
-
-# Short forms.
-AllowShortBlocksOnASingleLine: Never
-AllowShortCaseLabelsOnASingleLine: false
+# 短语句
 AllowShortFunctionsOnASingleLine: Inline
 AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
 
-# Comments.
-ReflowComments: true
+# 对齐:赋值/声明不做连续对齐(朴素档);宏保留对齐(寄存器表收益大)
+AlignConsecutiveAssignments: false
+AlignConsecutiveDeclarations: false
+AlignConsecutiveMacros: AcrossComments
+AlignTrailingComments: true
+AlignEscapedNewlines: Right
+AlignAfterOpenBracket: Align
+AlignOperands: true
 
-# Empty lines and namespaces.
+# 空格
+SpaceBeforeParens: ControlStatements
+SpaceAfterCStyleCast: false
+SpaceAfterTemplateKeyword: true
+SpaceInEmptyParentheses: false
+SpacesInParentheses: false
+SpacesInSquareBrackets: false
+
+# 换行与文件
+IndentPPDirectives: AfterHash
+BreakBeforeBinaryOperators: None
+BreakBeforeTernaryOperators: true
+BreakTemplateDeclarations: Yes  # clang-format 19+ 键名(旧名 AlwaysBreakTemplateDeclarations 作废)
 MaxEmptyLinesToKeep: 1
-NamespaceIndentation: None
-
-# Access modifiers and case labels.
-IndentAccessModifiers: false
-IndentCaseLabels: true
-
-# Line endings and language.
+InsertBraces: true              # 单语句强制大括号;教学示例仓可覆盖为 false
+InsertNewlineAtEOF: true
 LineEnding: LF
-Language: Cpp
-Standard: c++20
-
-# Include sorting.
-SortIncludes: CaseInsensitive
-IncludeBlocks: Preserve
+ReflowComments: true

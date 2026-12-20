@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lightroot-validate"
+version = "0.1.0"
+description = "Offline checks for LightRoot build profiles, packages and toolchains"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+lightroot-validate = "lightroot_validate.cli:main"
+
+[dependency-groups]
+dev = ["mypy>=1.15", "ruff>=0.11"]
+
+[tool.setuptools.package-data]
+lightroot_validate = ["fields.toml", "py.typed"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+files = ["src", "tests", "__main__.py"]

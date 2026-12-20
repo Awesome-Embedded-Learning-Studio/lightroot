@@ -1,0 +1,23 @@
+[distribution]
+name = "debian"
+backend = "apt"
+suite = "trixie"
+architecture = "amd64"
+mirror = "https://deb.debian.org/debian"
+
+[packages]
+include = ["curl"]
+probe = "curl"
+
+[trim]
+man_pages = true
+
+# Paths are relative to the working directory. These are the build defaults.
+# [build]
+# output = "out/debian-trixie-amd64"
+# cache = "out/.lightroot-cache"
+
+# To check an existing archive instead of building, use [verify] without [build].
+# [verify]
+# archive = "out/debian-trixie-amd64/rootfs.tar"
+# output = "out/debian-trixie-amd64-verify"

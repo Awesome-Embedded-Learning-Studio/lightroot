@@ -1,0 +1,7 @@
+function(lightroot_find_third_parties)
+    include(FetchContent)
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../base/header_dependency.cmake")
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/third_party/system.cmake")
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/third_party/json.cmake")
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/third_party/tomlplusplus.cmake")
+endfunction()
