@@ -50,7 +50,7 @@ struct Scratch {
     }
 };
 
-Profile edited_profile(std::string_view original, std::string_view replacement) {
+Profile editedProfile(std::string_view original, std::string_view replacement) {
     auto text = readFile("config/debian/trixie.toml");
     text.replace(text.find(original), original.size(), replacement);
     return Profile::parse(text);
@@ -58,7 +58,7 @@ Profile edited_profile(std::string_view original, std::string_view replacement) 
 
 // The sample Debian profile plus the mode section under test; parse() only
 // reads the text, so no mode section at all is still a valid build profile.
-std::string with_mode(std::string_view mode_section) {
+std::string withMode(std::string_view mode_section) {
     auto text = readFile("config/debian/trixie.toml");
     text += mode_section;
     return text;
@@ -71,83 +71,83 @@ void profiles() {
     require(ubuntu.key_package == "ubuntu-keyring", "Ubuntu key");
     require(deb.architecture == "amd64" && ubuntu.architecture == "amd64", "APT architecture");
     require(deb.probe == "curl" && ubuntu.probe == "curl", "sample probes");
-    require(edited_profile("true", "false").no_man, "trim.man_pages");
-    require(edited_profile("[\"curl\"]", R"(["curl", "vim"])").include.size() == 2,
+    require(editedProfile("true", "false").no_man, "trim.man_pages");
+    require(editedProfile("[\"curl\"]", R"(["curl", "vim"])").include.size() == 2,
             "additional packages");
-    rejects("trixie", edited_profile, "trixie", "noble");
-    rejects("boolean", edited_profile, "true", "1");
-    rejects("amd64", edited_profile, "amd64", "arm64");
-    rejects("Invalid package", edited_profile, "curl", "-oAPT::Get::AllowUnauthenticated=true");
-    rejects("HTTPS", edited_profile, "https://", "http://");
-    rejects("Unknown config key", edited_profile, "man_pages", "manual");
-    rejects("Unknown config key", edited_profile, "[trim]", "[trim]\nunknown = true");
+    rejects("trixie", editedProfile, "trixie", "noble");
+    rejects("boolean", editedProfile, "true", "1");
+    rejects("amd64", editedProfile, "amd64", "arm64");
+    rejects("Invalid package", editedProfile, "curl", "-oAPT::Get::AllowUnauthenticated=true");
+    rejects("HTTPS", editedProfile, "https://", "http://");
+    rejects("Unknown config key", editedProfile, "man_pages", "manual");
+    rejects("Unknown config key", editedProfile, "[trim]", "[trim]\nunknown = true");
 }
 
-void package_probes() {
-    constexpr std::string_view sample = "include = [\"curl\"]\nprobe = \"curl\"";
-    const auto minimal = edited_profile(sample, "include = []");
+void packageProbes() {
+    constexpr std::string_view SAMPLE = "include = [\"curl\"]\nprobe = \"curl\"";
+    const auto minimal = editedProfile(SAMPLE, "include = []");
     require(minimal.include.empty() && minimal.probe.empty(), "no implicit package or probe");
-    require(edited_profile("probe = \"curl\"", "").probe.empty(), "include alone does not probe");
-    const auto other = edited_profile(sample, "include = [\"wget\"]\nprobe = \"wget\"");
+    require(editedProfile("probe = \"curl\"", "").probe.empty(), "include alone does not probe");
+    const auto other = editedProfile(SAMPLE, "include = [\"wget\"]\nprobe = \"wget\"");
     require(other.probe == "wget" && other.include == Args{"wget"}, "alternate package probe");
-    rejects("must be in packages.include", edited_profile, "probe = \"curl\"", "probe = \"wget\"");
+    rejects("must be in packages.include", editedProfile, "probe = \"curl\"", "probe = \"wget\"");
     for (const auto* invalid : {"true", "\"\"", "\"../curl\"", "\"curl --version\"", "\"-o\""}) {
-        rejects("Invalid package name in packages.probe", edited_profile, "probe = \"curl\"",
+        rejects("Invalid package name in packages.probe", editedProfile, "probe = \"curl\"",
                 std::string("probe = ") + invalid);
     }
 }
 
-void mode_paths(const fs::path& scratch) {
+void modePaths(const fs::path& scratch) {
     const fs::path cwd = fs::current_path();
     const fs::path default_output = cwd / "out" / "debian-trixie-amd64";
 
     // No mode section means a build with the default output and a cache
     // beside it; the sample configs rely on exactly this behavior.
-    const Profile defaults = Profile::parse(with_mode(""));
+    const Profile defaults = Profile::parse(withMode(""));
     require(defaults.archive.empty(), "no mode section builds");
     require(defaults.output == default_output, "default build output");
     require(defaults.cache == default_output.parent_path() / ".lightroot-cache",
             "default cache beside output");
-    require(defaults.source == with_mode(""), "parse keeps the source text");
+    require(defaults.source == withMode(""), "parse keeps the source text");
 
     // Relative paths resolve against the caller's working directory;
     // absolute paths pass through unchanged, trailing slashes are dropped.
-    const Profile relative = Profile::parse(with_mode("[build]\noutput = \"out/img\"\n"));
+    const Profile relative = Profile::parse(withMode("[build]\noutput = \"out/img\"\n"));
     require(relative.output == cwd / "out" / "img", "relative output uses cwd");
     require(relative.cache == cwd / "out" / ".lightroot-cache", "cache default follows output");
-    const Profile trailing = Profile::parse(with_mode("[build]\noutput = \"out/img/\"\n"));
+    const Profile trailing = Profile::parse(withMode("[build]\noutput = \"out/img/\"\n"));
     require(trailing.output == cwd / "out" / "img", "trailing slash dropped from output");
     require(trailing.cache == cwd / "out" / ".lightroot-cache", "cache skips the slash");
     const fs::path absolute = scratch / "abs-img";
     const Profile explicit_paths =
-        Profile::parse(with_mode("[build]\noutput = \"" + absolute.string() + "\"\ncache = \"" +
-                                 (scratch / "var-cache").string() + "\"\n"));
+        Profile::parse(withMode("[build]\noutput = \"" + absolute.string() + "\"\ncache = \"" +
+                                (scratch / "var-cache").string() + "\"\n"));
     require(explicit_paths.output == absolute, "absolute output kept");
     require(explicit_paths.cache == scratch / "var-cache", "absolute cache kept");
 
     // Verify mode: archive required, report tree under out/ by default.
-    const Profile verify = Profile::parse(with_mode("[verify]\narchive = \"r.tar\"\n"));
+    const Profile verify = Profile::parse(withMode("[verify]\narchive = \"r.tar\"\n"));
     require(!verify.archive.empty() && verify.cache.empty(), "verify has no cache");
     require(verify.output == cwd / "out" / "debian-trixie-amd64-verify", "default verify output");
     const fs::path verify_out = cwd / "report";
     const Profile verify_explicit =
-        Profile::parse(with_mode("[verify]\narchive = \"r.tar\"\noutput = \"report\"\n"));
+        Profile::parse(withMode("[verify]\narchive = \"r.tar\"\noutput = \"report\"\n"));
     require(verify_explicit.output == verify_out, "explicit verify output");
     require(verify_explicit.archive == cwd / "r.tar", "verify archive resolved");
 
     // Malformed modes, path values and key names fail at parse time.
     rejects("mutually exclusive", &Profile::parse,
-            with_mode("[build]\noutput = \"o\"\n[verify]\narchive = \"r.tar\"\n"));
-    rejects("verify.archive", &Profile::parse, with_mode("[verify]\n"));
-    rejects("differ", &Profile::parse, with_mode("[build]\noutput = \"o\"\ncache = \"o\"\n"));
-    rejects("inside", &Profile::parse, with_mode("[build]\noutput = \"o\"\ncache = \"o/inner\"\n"));
-    rejects("Expected a non-empty string", &Profile::parse, with_mode("[build]\noutput = 3\n"));
-    rejects("Expected a non-empty string", &Profile::parse, with_mode("[build]\noutput = \"\"\n"));
-    rejects("Unknown config key", &Profile::parse, with_mode("[build]\nunknown = \"x\"\n"));
-    rejects("Unknown config key", &Profile::parse, with_mode("[verify]\nunknown = \"x\"\n"));
+            withMode("[build]\noutput = \"o\"\n[verify]\narchive = \"r.tar\"\n"));
+    rejects("verify.archive", &Profile::parse, withMode("[verify]\n"));
+    rejects("differ", &Profile::parse, withMode("[build]\noutput = \"o\"\ncache = \"o\"\n"));
+    rejects("inside", &Profile::parse, withMode("[build]\noutput = \"o\"\ncache = \"o/inner\"\n"));
+    rejects("Expected a non-empty string", &Profile::parse, withMode("[build]\noutput = 3\n"));
+    rejects("Expected a non-empty string", &Profile::parse, withMode("[build]\noutput = \"\"\n"));
+    rejects("Unknown config key", &Profile::parse, withMode("[build]\nunknown = \"x\"\n"));
+    rejects("Unknown config key", &Profile::parse, withMode("[verify]\nunknown = \"x\"\n"));
 }
 
-void inventory_and_cache(const fs::path& dir) {
+void inventoryAndCache(const fs::path& dir) {
     const DownloadCache cache{dir};
     auto const inventory = dir / "packages.tsv";
     json plan = {{"packages", {{"pkg_1%3a2_amd64.deb", nullptr}}}};
@@ -168,7 +168,7 @@ void inventory_and_cache(const fs::path& dir) {
             std::vector<Download>{{.url = "", .bytes = 0, .digest = "../outside"}});
 }
 
-void archive_links(const fs::path& dir) {
+void archiveLinks(const fs::path& dir) {
     const RootfsValidator validator{"debian", "trixie", ""};
     const auto root = dir / "tree";
     fs::create_directories(root / "etc");
@@ -190,7 +190,7 @@ void archive_links(const fs::path& dir) {
 
 #if defined(__x86_64__)
 // Use the native shell as a target ELF fixture without executing anything from the tar.
-void archive_without_probe(const fs::path& dir) {
+void archiveWithoutProbe(const fs::path& dir) {
     const auto root = dir / "minimal";
     const auto tar = dir / "minimal.tar";
     const auto inventory = dir / "minimal.tsv";
@@ -220,7 +220,7 @@ void archive_without_probe(const fs::path& dir) {
 }
 #endif
 
-void process_output(const fs::path& dir) {
+void processOutput(const fs::path& dir) {
     const Command expansion{Args{"printf", "%s", "$(false)"}};
     require(expansion.capture() == "$(false)", "no shell expansion");
     for (const auto size : {0, 8192, 16385}) {
@@ -264,14 +264,14 @@ int main(int argc, char** argv) try {
         return 0;
     }
     profiles();
-    package_probes();
-    mode_paths(scratch.path);
-    inventory_and_cache(scratch.path);
-    archive_links(scratch.path);
+    packageProbes();
+    modePaths(scratch.path);
+    inventoryAndCache(scratch.path);
+    archiveLinks(scratch.path);
 #if defined(__x86_64__)
-    archive_without_probe(scratch.path);
+    archiveWithoutProbe(scratch.path);
 #endif
-    process_output(scratch.path);
+    processOutput(scratch.path);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
