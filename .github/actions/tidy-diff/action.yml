@@ -64,7 +64,9 @@ runs:
       run: |
         set -euo pipefail
         base="${{ inputs.base }}"
-        git fetch --no-tags --prune --depth=1 origin "${base#origin/}"
+        # Update the remote-tracking ref explicitly: a bare "fetch origin main"
+        # only moves FETCH_HEAD.
+        git fetch --no-tags --prune origin "+refs/heads/${base#origin/}:refs/remotes/${base}"
         # A push to the base branch has no merge base with itself: nothing to diff.
         if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/${base#origin/}")" ]; then
           echo "HEAD is ${base}, no changed lines to check"
