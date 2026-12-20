@@ -1,0 +1,183 @@
+#include "builder/profile_detail.hpp"
+
+#include <stdexcept>
+
+namespace lightroot::profile_detail {
+namespace {
+namespace fs = std::filesystem;
+using std::string;
+using std::string_view;
+
+const toml::table& section(const toml::table& doc, string_view key) {
+    if (const auto* node = doc.get(key)) {
+        return table(*node, key);
+    }
+    throw std::invalid_argument("Missing recipe section: " + string(key));
+}
+
+Args strings(const toml::table& doc, string_view key) {
+    Args result;
+    for (const auto& node : items(doc, key)) {
+        result.push_back(text(node, key));
+    }
+    return result;
+}
+
+fs::path relativePath(const toml::table& doc, string_view key) {
+    fs::path path = field(doc, key);
+    if (path.is_absolute() || path.lexically_normal() != path || *path.begin() == ".." ||
+        !path.has_filename() || path == ".") {
+        throw std::invalid_argument("Expected a relative path within the source: " + string(key));
+    }
+    return path;
+}
+
+RecipeInput input(const toml::table& doc, string_view rule) {
+    knownKeys(doc, rule);
+    RecipeInput result;
+    result.recipe = resolvedPath(doc, "recipe", "native");
+    if (doc.contains("archive")) {
+        if (doc.contains("archive_dir")) {
+            throw std::invalid_argument("Choose archive or archive_dir, not both");
+        }
+        result.archive = resolvedPath(doc, "archive", "native");
+    }
+    if (doc.contains("config")) {
+        result.config = resolvedPath(doc, "config", "native");
+        if (!fs::is_regular_file(result.config)) {
+            throw std::invalid_argument("Invalid package configuration: " + result.config.string());
+        }
+    }
+    return result;
+}
+
+Source source(const toml::table& doc, const toml::table& selection, RecipeInput& input) {
+    knownKeys(doc, "source");
+    const auto size = doc["bytes"].value_exact<std::int64_t>();
+    if (!size || *size <= 0) {
+        throw std::invalid_argument("Expected positive source.bytes");
+    }
+    constexpr string_view SCHEME = "https://";
+    const auto url = doc.contains("url") ? field(doc, "url") : "";
+    if (!url.empty() && !url.starts_with(SCHEME)) {
+        throw std::invalid_argument("Only HTTPS downloads are supported");
+    }
+    if (selection.contains("archive_dir")) {
+        // A board can point at a local mirror without repeating a recipe's release name.
+        const auto path = url.substr(0, url.find_first_of("?#"));
+        const auto name = fs::path(path).filename();
+        if (path.find('/', SCHEME.size()) == string::npos || name.empty() || name == "." ||
+            name == "..") {
+            throw std::invalid_argument("archive_dir requires a source URL with a filename");
+        }
+        input.archive = resolvedPath(selection, "archive_dir", "native") / name;
+    }
+    return {.download = {.url = url,
+                         .bytes = static_cast<std::uintmax_t>(*size),
+                         .digest = field(doc, "sha256")},
+            .directory = relativePath(doc, "directory")};
+}
+
+Package package(const toml::table& selection) {
+    Package pkg;
+    pkg.input = input(selection, "package_input");
+    const auto doc = toml::parse_file(pkg.input.recipe.string());
+    knownKeys(doc, "package_recipe");
+    pkg.source = source(section(doc, "source"), selection, pkg.input);
+    const auto& spec = section(doc, "package");
+    knownKeys(spec, "package");
+    pkg.name = field(spec, "name");
+    if (pkg.name.front() == '.' ||
+        pkg.name.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.+") != string::npos) {
+        throw std::invalid_argument("Invalid package name: " + pkg.name);
+    }
+    pkg.version = field(spec, "version");
+    pkg.depends = strings(spec, "depends");
+    pkg.configure = strings(spec, "configure");
+    pkg.build = strings(spec, "build");
+    pkg.install = strings(spec, "install");
+    if (pkg.install.empty()) {
+        throw std::invalid_argument("Missing install command for " + pkg.name);
+    }
+    return pkg;
+}
+
+Toolchain toolchain(const toml::table& selection) {
+    Toolchain sdk;
+    sdk.input = input(selection, "sdk_input");
+    const auto doc = toml::parse_file(sdk.input.recipe.string());
+    knownKeys(doc, "sdk_recipe");
+    sdk.source = source(section(doc, "source"), selection, sdk.input);
+    const auto& spec = section(doc, "toolchain");
+    knownKeys(spec, "toolchain");
+    sdk.architecture = field(spec, "architecture");
+    sdk.cross_prefix = relativePath(spec, "cross_prefix").string();
+    sdk.sysroot = relativePath(spec, "sysroot").string();
+    if (doc.contains("runtime")) {
+        const auto& runtime = section(doc, "runtime");
+        knownKeys(runtime, "runtime");
+        sdk.runtime_files = strings(runtime, "files");
+        sdk.exclude = strings(runtime, "exclude");
+        if (runtime.contains("links")) {
+            for (const auto& [name, target] : section(runtime, "links")) {
+                const fs::path guest(name.str());
+                if (!guest.is_absolute() || !guest.has_filename() ||
+                    guest.native().contains('\0') ||
+                    guest.lexically_normal().native() != guest.native()) {
+                    throw std::invalid_argument("Invalid runtime link: " + guest.string());
+                }
+                sdk.links.emplace(guest, text(target, "links"));
+            }
+        }
+    }
+    return sdk;
+}
+} // namespace
+
+NativeProfile parseNative(const toml::table& doc, const fs::path& output,
+                          const string& architecture) {
+    knownKeys(doc, "native");
+    NativeProfile native;
+    native.cache = doc.contains("cache") ? resolvedPath(doc, "cache", "native")
+                                         : output.parent_path() / ".lightroot-cache";
+    native.jobs = optionalNumber(doc, "jobs").value_or(1);
+    if (native.jobs == 0) {
+        throw std::invalid_argument("native.jobs must be positive");
+    }
+    if (doc.contains("toolchain")) {
+        native.toolchain = toolchain(section(doc, "toolchain"));
+        if (native.toolchain->architecture != architecture) {
+            throw std::invalid_argument("Toolchain does not match target.architecture");
+        }
+    }
+    for (const auto& node : items(doc, "packages")) {
+        native.packages.push_back(package(table(node, "packages")));
+    }
+    if (native.packages.empty() && !native.toolchain) {
+        throw std::invalid_argument("Expected a native package or toolchain");
+    }
+    return native;
+}
+
+Hook parseHook(const toml::table& doc) {
+    knownKeys(doc, "hook");
+    Hook hook;
+    hook.script = resolvedPath(doc, "script", "hooks");
+    if (!fs::is_regular_file(hook.script)) {
+        throw std::invalid_argument("Missing hook script: " + hook.script.string());
+    }
+    hook.interpreter = strings(doc, "interpreter");
+    if (doc.contains("inputs")) {
+        for (const auto& [name, node] : section(doc, "inputs")) {
+            if (name.str().empty() ||
+                name.str().find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
+                    string_view::npos) {
+                throw std::invalid_argument("Invalid hook input variable: " + string(name.str()));
+            }
+            hook.inputs.emplace(name.str(), fs::absolute(text(node, "hooks.inputs")).string());
+        }
+    }
+    return hook;
+}
+} // namespace lightroot::profile_detail

@@ -1,60 +1,28 @@
-# LightRoot
+# lightroot: lightweight rootfs and disk image utilities
 
-A more usable Buildroot-style embedded rootfs builder. Planning lives in
-[document/planning/](document/planning/); the locked design decisions are in
-[document/planning/11-design-decisions.md](document/planning/11-design-decisions.md).
+## 这啥？/ What's this
 
-## Build
+lightroot 是一套可独立使用的轻量级通用工具集。我们正在设计新版 lightroot。除了构建和检查根文件系统（rootfs），我们还计划支持磁盘镜像的制作、检查和编辑。
 
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build
-```
+下面介绍的是计划中的用法，你可以在[开发清单](TODO.md)里查看各项功能的进度。
 
-Dependencies (toml++, CLI11, fmt, nlohmann/json, GoogleTest) are fetched via
-CPM.cmake on first configure. For offline builds, set `CPM_SOURCE_CACHE` to a
-shared cache directory.
+## 检查现成的 rootfs
 
-## Test
+你可以单独使用 lightroot 的分析工具或校验工具。即使是其他工具生成的 rootfs，你也不必重新构建就能直接检查。
 
-```sh
-ctest --test-dir build --output-on-failure
-```
+比如你在 rootfs 里看到了 `/bin/sh`，但它是一个指向 `/bin/busybox` 的符号链接。我们要从目标 rootfs 的根目录查找 `/bin/busybox`。如果那里缺了这个文件，`/bin/sh` 就是个失效的链接。
 
-## Run
+这类静态检查能帮你找出失效的链接。不过即使检查通过了，你也不能据此断定系统一定能启动。
 
-```sh
-./build/src/cli/lightroot list            # index and list packages
-./build/src/cli/lightroot list --root packages/upstream
-./build/src/cli/lightroot resolve         # resolve deps + providers into a build plan
-./build/src/cli/lightroot doctor          # check host + toolchain readiness
-./build/src/cli/lightroot build           # build the resolved plan into a rootfs image
-```
+## 组装或构建 rootfs
 
-### i.MX6ULL build (U-Boot + Linux + rootfs + SD image)
+如果程序和库已经编译好了，你可以单独用 lightroot 把它们和配置文件组装成 rootfs。
 
-`lightroot-imx.toml` builds the i.MX6ULL artifacts from the sibling `imx-forge`
-source tree with the Arm GNU toolchain (`arm-none-linux-gnueabihf-`):
+如果你还需要编译软件包，可以用 lightroot 自己的 TOML 配置文件描述要构建的系统。你在配置里列出软件包及其依赖关系，指定要用的工具链和镜像布局。接着你可以选择由谁来构建 rootfs：
 
-```sh
-# 1. Generate source tarballs from imx-forge's git submodules (uboot-imx, linux-imx).
-./packages/company/make-sources.sh
+- **原生构建**：lightroot 解析依赖，按构建计划编译并安装软件包，再组装 rootfs。
+- **委托 Buildroot 构建**：lightroot 按你指定的 Buildroot 版本将 TOML 转成兼容的 Buildroot 配置文件（`defconfig`），再调用该版本的 Buildroot 构建。lightroot 不支持从已有的 Buildroot 工程反向导入配置。
 
-# 2. Doctor-check the Arm toolchain, then build U-Boot + Linux + BusyBox rootfs
-#    and assemble the bootable SD image at out-imx/imx6ull-aes-sd.img.
-./build/src/cli/lightroot doctor -c lightroot-imx.toml
-./build/src/cli/lightroot build  -c lightroot-imx.toml
-```
+无论你选哪种方式，lightroot 都负责校验最终的 rootfs。
 
-The i.MX packages live under `packages/company/` (the overlay root scanned
-alongside `packages/upstream/`). The flashable SD image is described by an
-`[image]` table in `lightroot-imx.toml` (payload offset, partitions, boot files)
-— lightroot's image renderer is board-agnostic, so any board expresses its layout
-as data with no C++ changes.
-
-## Status
-
-Stage 1 in progress — core typed IR, project config + package manifest
-parsing, and the package registry. Dependency/provider resolution, build-plan
-emission, the executor, and the first BusyBox rootfs loop are later stages
-(see [document/planning/09-roadmap.md](document/planning/09-roadmap.md)).
+如果你想知道 Buildroot 拿到 `defconfig` 后会构建哪些软件包，又在什么时候生成根文件系统镜像，可以从 [Buildroot 默认的 `make` 要做什么](document/research/buildroot-make.md)读起。

@@ -1,0 +1,148 @@
+# Both the C++ reader and the Python checker use these field names.
+# Values describe a scalar or another table. [] means an array, ? means optional.
+# Field order is a writing recommendation. It never changes execution order.
+
+[order]
+apt_profile = ["distribution", "packages", "trim", "build", "verify"]
+assembly_profile = [
+    "target", "native", "native.toolchain", "native.packages", "hooks.overlay",
+    "assemble", "ext2", "hooks.post_image",
+]
+package_recipe = ["source", "package"]
+sdk_recipe = ["source", "toolchain", "runtime"]
+
+[tables.apt_profile]
+distribution = "distribution"
+packages = "packages"
+trim = "trim?"
+build = "build?"
+verify = "verify?"
+
+[tables.distribution]
+name = "text"
+backend = "text"
+suite = "text"
+architecture = "text"
+mirror = "text"
+
+[tables.packages]
+include = "deb_name[]"
+probe = "deb_name?"
+
+[tables.trim]
+man_pages = "bool"
+
+[tables.build]
+output = "text?"
+cache = "text?"
+
+[tables.verify]
+archive = "text"
+output = "text?"
+
+[tables.assembly_profile]
+target = "target?"
+native = "native?"
+hooks = "hooks?"
+assemble = "assemble"
+ext2 = "ext2?"
+
+[tables.target]
+architecture = "architecture"
+library_dirs = "guest[]?"
+
+[tables.native]
+jobs = "positive?"
+cache = "text?"
+toolchain = "sdk_input?"
+packages = "package_input[]?"
+
+[tables.sdk_input]
+recipe = "text"
+archive = "text?"
+archive_dir = "text?"
+
+[tables.package_input]
+recipe = "text"
+archive = "text?"
+archive_dir = "text?"
+config = "text?"
+
+[tables.hooks]
+overlay = "hook?"
+post_image = "hook?"
+
+[tables.hook]
+script = "text"
+interpreter = "text[]?"
+inputs = "environment?"
+
+[tables.assemble]
+output = "text"
+layers = "text[]?"
+directories = "guest[]?"
+files = "guest_map?"
+links = "guest_map?"
+devices = "device[]?"
+permissions = "permission[]?"
+required = "guest[]?"
+static_programs = "guest[]?"
+programs = "guest[]?"
+
+[tables.device]
+path = "guest"
+type = "device_type"
+major = "major"
+minor = "minor"
+mode = "device_mode?"
+uid = "uint?"
+gid = "uint?"
+start = "start?"
+count = "count?"
+step = "positive?"
+
+[tables.permission]
+path = "guest"
+uid = "uint?"
+gid = "uint?"
+mode = "mode?"
+recursive = "bool?"
+
+[tables.ext2]
+size_mib = "positive"
+inodes = "positive"
+block_size = "block_size?"
+features = "text?"
+
+[tables.package_recipe]
+source = "source"
+package = "package"
+
+[tables.sdk_recipe]
+source = "source"
+toolchain = "toolchain"
+runtime = "runtime?"
+
+[tables.source]
+url = "url?"
+bytes = "size"
+sha256 = "sha256"
+directory = "top_dir"
+
+[tables.package]
+name = "package_name"
+version = "text"
+depends = "package_name[]?"
+configure = "argument[]?"
+build = "argument[]?"
+install = "argument[]"
+
+[tables.toolchain]
+architecture = "architecture"
+cross_prefix = "relative"
+sysroot = "relative"
+
+[tables.runtime]
+files = "text[]?"
+exclude = "text[]?"
+links = "guest_map?"

@@ -1,0 +1,23 @@
+[distribution]
+name = "ubuntu"
+backend = "apt"
+suite = "noble"
+architecture = "amd64"
+mirror = "https://archive.ubuntu.com/ubuntu"
+
+[packages]
+include = ["curl"]
+probe = "curl"
+
+[trim]
+man_pages = true
+
+# Paths are relative to the working directory. These are the build defaults.
+# [build]
+# output = "out/ubuntu-noble-amd64"
+# cache = "out/.lightroot-cache"
+
+# To check an existing archive instead of building, use [verify] without [build].
+# [verify]
+# archive = "out/ubuntu-noble-amd64/rootfs.tar"
+# output = "out/ubuntu-noble-amd64-verify"

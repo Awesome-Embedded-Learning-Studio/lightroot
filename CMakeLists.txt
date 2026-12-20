@@ -1,40 +1,18 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.22)
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/BuildConfig.cmake")
+project(lightroot VERSION 0.1.0 LANGUAGES CXX)
 
-project(lightroot
-  VERSION 0.1.0
-  DESCRIPTION "A more usable Buildroot-style embedded rootfs builder"
-  LANGUAGES CXX)
+include("${PROJECT_SOURCE_DIR}/cmake/compilers/compiler_option.cmake")
+lightroot_find_third_parties()
 
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
+add_subdirectory(src/base)
+add_subdirectory(src/source)
+add_subdirectory(src/image)
+add_subdirectory(src/rootfs)
+add_subdirectory(src/builder)
+add_subdirectory(src/cli)
 
-if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-  set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
-endif()
-
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-option(LIGHTROOT_BUILD_TESTS "Build the GoogleTest suite" ON)
-option(LIGHTROOT_BUILD_CLI "Build the lightroot CLI" ON)
-
-# Sensible warnings for our own targets (third-party deps compile separately).
-add_library(lightroot_warnings INTERFACE)
-target_compile_options(lightroot_warnings INTERFACE
-  $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>:
-      -Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor>)
-
-# CPM.cmake bootstrap + pinned dependencies.
-include(${CMAKE_SOURCE_DIR}/cmake/cpm_bootstrap.cmake)
-include(${CMAKE_SOURCE_DIR}/cmake/dependencies.cmake)
-
-add_subdirectory(src/core)
-
-if(LIGHTROOT_BUILD_CLI)
-  add_subdirectory(src/cli)
-endif()
-
-enable_testing()
-if(LIGHTROOT_BUILD_TESTS)
-  add_subdirectory(tests)
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
 endif()

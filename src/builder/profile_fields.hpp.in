@@ -1,0 +1,9 @@
+#pragma once
+
+#include <string_view>
+
+namespace lightroot::profile_detail {
+constexpr std::string_view profileFields() {
+    return R"lr_fields(@LIGHTROOT_PROFILE_FIELDS@)lr_fields";
+}
+} // namespace lightroot::profile_detail
