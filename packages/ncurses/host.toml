@@ -1,0 +1,17 @@
+[source]
+url = "https://codeload.github.com/ThomasDickey/ncurses-snapshots/tar.gz/v6_6_20251231"
+bytes = 3663089
+sha256 = "9796dfb0e790bac2a994a86df83adddc1a96021cbc02c44c4f2ea886069bd91d"
+directory = "ncurses-snapshots-6_6_20251231"
+
+[package]
+name = "host-ncurses"
+version = "6.6-20251231"
+host = true
+autotools = true
+# Link tic to this release's own static ncurses, not the build machine's libncurses.
+configure_args = [
+    "--with-normal", "--without-shared", "--without-debug", "--without-gpm",
+    "--without-cxx", "--without-cxx-binding", "--without-ada", "--without-tests",
+    "--without-manpages", "--disable-db-install", "--with-default-terminfo-dir=/usr/share/terminfo",
+]

@@ -1,5 +1,6 @@
 # Both the C++ reader and the Python checker use these field names.
 # Values describe a scalar or another table. [] means an array, ? means optional.
+# Commands accept either one non-empty argument array or a non-empty list of those arrays.
 # Field order is a writing recommendation. It never changes execution order.
 
 [order]
@@ -54,6 +55,9 @@ library_dirs = "guest[]?"
 [tables.native]
 jobs = "positive?"
 cache = "text?"
+package_cache = "bool?"
+export_sdk = "bool?"
+sdk_archive = "bool?"
 toolchain = "sdk_input?"
 packages = "package_input[]?"
 
@@ -79,6 +83,8 @@ inputs = "environment?"
 
 [tables.assemble]
 output = "text"
+export_directory = "bool?"
+base_archive = "text?"
 layers = "text[]?"
 directories = "guest[]?"
 files = "guest_map?"
@@ -125,24 +131,39 @@ runtime = "runtime?"
 
 [tables.source]
 url = "url?"
-bytes = "size"
-sha256 = "sha256"
-directory = "top_dir"
+bytes = "size?"
+sha256 = "sha256?"
+directory = "top_dir?"
+filename = "filename?"
+local = "relative?"
 
 [tables.package]
 name = "package_name"
 version = "text"
+host = "bool?"
+staging = "bool?"
+autotools = "bool?"
+cmake = "bool?"
+strip = "bool?"
+preserve_existing = "bool?"
 depends = "package_name[]?"
-configure = "argument[]?"
-build = "argument[]?"
-install = "argument[]"
+patches = "relative[]?"
+prepare = "commands?"
+configure_args = "argument[]?"
+configure = "commands?"
+build = "commands?"
+install = "commands?"
+post_install = "commands?"
+runtime_files = "relative[]?"
 
 [tables.toolchain]
 architecture = "architecture"
 cross_prefix = "relative"
 sysroot = "relative"
+cflags = "text[]?"
 
 [tables.runtime]
 files = "text[]?"
 exclude = "text[]?"
+strip = "bool?"
 links = "guest_map?"

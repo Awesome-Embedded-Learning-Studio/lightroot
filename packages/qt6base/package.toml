@@ -1,0 +1,42 @@
+[source]
+url = "https://download.qt.io/archive/qt/6.9/6.9.1/submodules/qtbase-everywhere-src-6.9.1.tar.xz"
+bytes = 49755912
+sha256 = "40caedbf83cc9a1959610830563565889878bc95f115868bbf545d1914acf28e"
+directory = "qtbase-everywhere-src-6.9.1"
+
+[package]
+name = "qt6base"
+version = "6.9.1"
+staging = true
+cmake = true
+strip = true
+depends = ["host-qt6base", "eudev"]
+# Software rasterization on fbdev. Use Qt's bundled dependencies and direct font
+# discovery so the ARM build does not require a desktop graphics or font stack.
+configure_args = [
+    "-DQT_HOST_PATH={host}", "-DINSTALL_ARCHDATADIR=lib/qt6", "-DINSTALL_LIBDIR=lib",
+    "-DQT_BUILD_TESTS=OFF", "-DQT_BUILD_EXAMPLES=OFF", "-DQT_QPA_DEFAULT_PLATFORM=linuxfb",
+    "-DFEATURE_gui=ON", "-DFEATURE_widgets=ON", "-DFEATURE_linuxfb=ON", "-DFEATURE_evdev=ON",
+    "-DFEATURE_libudev=ON", "-DFEATURE_libinput=OFF", "-DFEATURE_tslib=OFF",
+    "-DINPUT_opengl=no", "-DFEATURE_opengl=OFF", "-DFEATURE_eglfs=OFF", "-DFEATURE_xcb=OFF",
+    "-DFEATURE_kms=OFF", "-DFEATURE_vulkan=OFF", "-DFEATURE_gtk3=OFF", "-DFEATURE_fontconfig=OFF",
+    "-DFEATURE_freetype=ON", "-DINPUT_freetype=qt", "-DINPUT_harfbuzz=qt", "-DFEATURE_harfbuzz=ON",
+    "-DFEATURE_png=ON", "-DFEATURE_system_png=OFF", "-DFEATURE_jpeg=ON", "-DFEATURE_system_jpeg=OFF",
+    "-DFEATURE_gif=ON", "-DFEATURE_system_zlib=OFF", "-DFEATURE_system_libb2=OFF",
+    "-DFEATURE_system_pcre2=OFF", "-DFEATURE_system_doubleconversion=OFF", "-DFEATURE_zstd=OFF",
+    "-DFEATURE_glib=OFF", "-DFEATURE_icu=OFF", "-DFEATURE_dbus=OFF", "-DFEATURE_sql=OFF",
+    "-DFEATURE_network=OFF", "-DFEATURE_xml=OFF", "-DFEATURE_printsupport=OFF",
+    "-DFEATURE_concurrent=OFF", "-DFEATURE_testlib=OFF", "-DFEATURE_rpath=OFF",
+    "-DCMAKE_CXX_FLAGS_RELEASE=-Os -DNDEBUG",
+]
+post_install = [
+    ["test", "-f", "{destdir}/usr/lib/qt6/plugins/platforms/libqlinuxfb.so"],
+    ["mkdir", "-p", "{destdir}/usr/share/licenses/qt6base"],
+    ["cp", "-R", "LICENSES/.", "{destdir}/usr/share/licenses/qt6base/"],
+]
+# Keep cross-development wrappers, headers and module metadata in staging only.
+runtime_files = [
+    "usr/lib/libQt6*.so.6*", "usr/lib/qt6/plugins/platforms/libqlinuxfb.so",
+    "usr/lib/qt6/plugins/generic/*.so", "usr/lib/qt6/plugins/imageformats/*.so",
+    "usr/share/licenses/qt6base/*.txt",
+]

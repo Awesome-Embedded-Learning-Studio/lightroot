@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-files",
         action="store_true",
-        help="also require local layers, configs, scripts and verify archives",
+        help="check local sources, layers, configs, patches, scripts and base/verify archives",
     )
     args = parser.parse_args(argv)
     root: Path = args.root

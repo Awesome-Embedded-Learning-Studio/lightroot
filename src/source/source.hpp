@@ -12,11 +12,11 @@ namespace lightroot {
  */
 
 /**
- * @brief One pinned source input: where to download it and where it unpacks.
+ * @brief A pinned tar or file input, or an in-tree source directory copied before building.
  */
 struct Source {
-    Download download;
-    std::filesystem::path directory;
+    Download download{};
+    std::filesystem::path directory, filename, local;
 };
 
 /**

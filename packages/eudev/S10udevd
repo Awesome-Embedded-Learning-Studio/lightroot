@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+
+start() {
+    /sbin/udevd --daemon
+    udevadm trigger --type=subsystems --action=add
+    udevadm trigger --type=devices --action=add
+    udevadm settle
+}
+
+case "$1" in
+    start) start ;;
+    stop) udevadm control --exit ;;
+    restart)
+        udevadm control --exit
+        start
+        ;;
+    reload) udevadm control --reload ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|reload}" >&2
+        exit 1
+        ;;
+esac

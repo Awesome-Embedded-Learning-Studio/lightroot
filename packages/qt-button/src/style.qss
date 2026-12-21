@@ -1,0 +1,30 @@
+QLabel {
+    color: white;
+    font-size: 14px;
+}
+#brand {
+    font-size: 17px;
+    font-weight: 700;
+}
+#rule {
+    background: rgba(255, 255, 255, 82);
+}
+#greeting {
+    font-size: 35px;
+    font-weight: 700;
+}
+#translation {
+    font-size: 19px;
+}
+QPushButton {
+    background: white;
+    color: #173b7d;
+    border: none;
+    border-radius: 28px;
+    font-size: 20px;
+    font-weight: 600;
+}
+QPushButton:pressed {
+    background: #dce9ff;
+    padding-top: 3px;
+}

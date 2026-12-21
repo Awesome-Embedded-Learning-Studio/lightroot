@@ -26,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libspdlog-dev libarchive-dev libcurl4-openssl-dev libelf-dev libssl-dev pkg-config
+          sudo apt-get install -y libspdlog-dev libarchive-dev libcurl4-openssl-dev libelf-dev libssl-dev pkg-config ninja-build
       - name: Configure
         run: cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
       - name: Build

@@ -1,0 +1,30 @@
+[source]
+url = "https://www.alsa-project.org/files/pub/utils/alsa-utils-1.2.15.2.tar.bz2"
+bytes = 1668791
+sha256 = "7aaaafbfb01942113ec0c31e51f705910e81079205088ca2f8f137a3869e1a3a"
+directory = "alsa-utils-1.2.15.2"
+
+[package]
+name = "alsa-utils"
+version = "1.2.15.2"
+autotools = true
+strip = true
+depends = ["alsa-lib", "ncurses"]
+patches = ["0001-alsactl-info.c-fix-conditionals-on-__ALSA_PCM_H-and-.patch"]
+configure_args = [
+    "--disable-xmlto", "--disable-rst2man", "--with-curses=ncurses", "--disable-alsaloop",
+    "--disable-bat", "--disable-nls", "--with-systemdsystemunitdir=no",
+]
+# Install just the selected tools, including arecord (the aplay install hook)
+# and the data consumed by alsactl and speaker-test.
+install = [
+    ["make", "-C", "alsactl", "DESTDIR={destdir}", "install-exec"],
+    ["make", "-C", "alsactl/init", "DESTDIR={destdir}", "install-data"],
+    ["make", "-C", "alsamixer", "DESTDIR={destdir}", "install-exec"],
+    ["make", "-C", "amixer", "DESTDIR={destdir}", "install-exec"],
+    ["make", "-C", "aplay", "DESTDIR={destdir}", "install-exec"],
+    ["make", "-C", "alsaucm", "DESTDIR={destdir}", "install-exec"],
+    ["make", "-C", "speaker-test", "DESTDIR={destdir}", "install-exec"],
+    ["make", "-C", "speaker-test/samples", "DESTDIR={destdir}", "install-data"],
+    ["mkdir", "-p", "{destdir}/var/lib/alsa"],
+]

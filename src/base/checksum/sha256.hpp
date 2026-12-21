@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace lightroot {
 
@@ -20,5 +21,12 @@ namespace lightroot {
  * @throws std::system_error when the file cannot be opened or read.
  */
 std::string sha256(const std::filesystem::path& path);
+
+/**
+ * @brief Compute the SHA-256 of an in-memory byte sequence.
+ * @param[in] data Serialized fingerprint data.
+ * @return Lowercase SHA-256 digest.
+ */
+std::string sha256Bytes(std::string_view data);
 
 } // namespace lightroot

@@ -1,0 +1,11 @@
+#!/bin/sh
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+set --
+for service in /etc/init.d/S[0-9][0-9]*; do
+    [ -x "$service" ] && set -- "$service" "$@"
+done
+for service do
+    "$service" stop || echo "Failed to stop $service" >&2
+done
+swapoff -a
+sync

@@ -2,8 +2,10 @@
 
 #include "base/logging/log.hpp"
 #include "base/process/hook.hpp"
+#include "builder/native/install.hpp"
 
 #include <cstdint>
+#include <fstream>
 #include <stdexcept>
 
 namespace lightroot {
@@ -47,8 +49,8 @@ public:
             }
             state_[pkg.name] = State::Visiting;
             stack_.push_back(Frame{.pkg = &pkg, .next = 0});
+            drain();
         }
-        drain();
     }
     [[nodiscard]] const auto& packages() const { return order_; }
 
@@ -71,6 +73,10 @@ private:
                                                 name);
                 }
                 const Package* dependency = it->second;
+                if (top.pkg->host && !dependency->host) {
+                    throw std::invalid_argument("Host package " + top.pkg->name +
+                                                " depends on target package " + name);
+                }
                 auto& state = state_[dependency->name];
                 if (state == State::Done) {
                     continue;
@@ -93,6 +99,174 @@ private:
     std::map<std::string, State> state_;
     std::vector<const Package*> order_;
 };
+
+Env packageEnvironment(const BuildContext& context, const Package& package) {
+    auto env = buildEnvironment(context.work, context.architecture);
+    env["LIGHTROOT_DEPS"] = context.layers.string();
+    env["PATH"] = (context.host / "bin").string() + ":" + env.at("PATH");
+    if (package.host) {
+        env["LD_LIBRARY_PATH"] = (context.host / "lib").string();
+        return env;
+    }
+    const auto& prefix = context.compiler.cross;
+    if (!prefix.empty()) {
+        env["LIGHTROOT_SYSROOT"] = context.compiler.sysroot.string();
+        env["LIGHTROOT_STAGING"] = context.staging.string();
+        env["PATH"] += ":" + prefix.parent_path().string();
+        env["CROSS_COMPILE"] = prefix.string();
+        for (const auto& [name, tool] : Env{{"CC", "gcc"},
+                                            {"CXX", "g++"},
+                                            {"AR", "ar"},
+                                            {"RANLIB", "ranlib"},
+                                            {"STRIP", "strip"},
+                                            {"NM", "nm"},
+                                            {"OBJCOPY", "objcopy"}}) {
+            env[name] = prefix.string() + tool;
+        }
+    }
+    const auto root = context.staging.string();
+    const auto lib = root + "/usr/lib";
+    env["PKG_CONFIG_SYSROOT_DIR"] = root;
+    env["PKG_CONFIG_LIBDIR"] =
+        lib + "/pkgconfig:" + root + "/usr/share/pkgconfig:" + root + "/lib/pkgconfig";
+    env["CPPFLAGS"] = "-I" + root + "/usr/include";
+    env["LDFLAGS"] =
+        "-L" + lib + " -L" + root + "/lib -Wl,-rpath-link," + lib + ":" + root + "/lib";
+    std::string flags = "-O2";
+    if (package.cmake && !prefix.empty()) {
+        // GCC can embed __FILE__ from both the SDK headers and generated C++.
+        flags += " -ffile-prefix-map=" + context.work.parent_path().string() + "=.";
+    }
+    for (const auto& flag : context.cflags) {
+        flags += " " + flag;
+    }
+    env["CFLAGS"] = env["CXXFLAGS"] = flags;
+    return env;
+}
+
+// CMake also loads this file in try_compile subprojects. Resolve all paths from
+// the clean child environment, not the working directory of a particular probe.
+void configureCMake(const Package& package, const BuildContext& context, const fs::path& source,
+                    const fs::path& build, const Env& env, const Env& slots) {
+    Args args{"cmake",
+              "-S",
+              source.string(),
+              "-B",
+              build.string(),
+              "-G",
+              "Ninja",
+              "-DCMAKE_BUILD_TYPE=Release",
+              "-DCMAKE_INSTALL_LIBDIR=lib",
+              "-DCMAKE_INSTALL_PREFIX=" + (package.host ? context.host.string() : "/usr")};
+    if (!package.host && !context.compiler.cross.empty()) {
+        const auto toolchain = build / "lightroot-toolchain.cmake";
+        std::ofstream config;
+        config.exceptions(std::ios::failbit | std::ios::badbit);
+        config.open(toolchain, std::ios::noreplace);
+        config << R"cmake(set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR "$ENV{LIGHTROOT_ARCH}")
+set(CMAKE_C_COMPILER "$ENV{CC}")
+set(CMAKE_CXX_COMPILER "$ENV{CXX}")
+set(CMAKE_SYSROOT "$ENV{LIGHTROOT_SYSROOT}")
+set(CMAKE_FIND_ROOT_PATH "$ENV{LIGHTROOT_STAGING}" "${CMAKE_SYSROOT}")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+)cmake";
+        config.close();
+        args.push_back("-DCMAKE_TOOLCHAIN_FILE=" + toolchain.string());
+        args.emplace_back("-DCMAKE_SKIP_INSTALL_RPATH=ON");
+    }
+    for (const auto& arg : package.configure_args) {
+        args.push_back(argument(arg, slots));
+    }
+    Command(std::move(args), env, {.directory = build, .clean = true}).run();
+}
+
+// Keep commands as argv vectors, including when individual managed steps are overridden.
+void runSteps(const Package& package, const BuildContext& context, const fs::path& source,
+              const fs::path& dest, const Env& env) {
+    const auto cross = package.host ? fs::path{} : context.compiler.cross;
+    auto triplet = cross.filename().string();
+    if (triplet.ends_with('-')) {
+        triplet.pop_back();
+    }
+    const auto build = context.work.parent_path() / "build" / package.name;
+    fs::create_directories(build);
+    const Env slots{{"config", package.input.config.string()},
+                    {"srcdir", source.string()},
+                    {"builddir", build.string()},
+                    {"destdir", dest.string()},
+                    {"jobs", std::to_string(context.jobs)},
+                    {"host", context.host.string()},
+                    {"recipe", package.input.recipe.parent_path().string()},
+                    {"cross", cross.string()},
+                    {"triplet", triplet},
+                    {"staging", context.staging.string()},
+                    {"sysroot", package.host ? "" : context.compiler.sysroot.string()}};
+    const Execution execution{.directory = source, .clean = true};
+    auto run = [&](const std::vector<Args>& commands) {
+        for (auto step : commands) {
+            for (auto& arg : step) {
+                arg = argument(arg, slots);
+            }
+            Command(std::move(step), env, execution).run();
+        }
+    };
+    for (const auto& patch : package.patches) {
+        Command({"patch", "--batch", "--forward", "-F0", "-p1", "-i", patch.string()}, env,
+                execution)
+            .run();
+    }
+    run(package.prepare);
+    if (package.cmake) {
+        configureCMake(package, context, source, build, env, slots);
+    } else if (package.autotools) {
+        Args configure{"./configure"};
+        if (package.host) {
+            configure.emplace_back("--prefix={host}");
+        } else {
+            if (!cross.empty()) {
+                configure.emplace_back("--host={triplet}");
+            }
+            configure.insert(configure.end(),
+                             {"--prefix=/usr", "--sysconfdir=/etc", "--localstatedir=/var"});
+        }
+        configure.insert(configure.end(), package.configure_args.begin(),
+                         package.configure_args.end());
+        run({configure});
+    } else {
+        run(package.configure);
+    }
+    if (package.cmake && package.build.empty()) {
+        run({{"cmake", "--build", "{builddir}", "--parallel", "{jobs}"}});
+    } else if (package.autotools && package.build.empty()) {
+        run({{"make", "-j{jobs}"}});
+    } else {
+        run(package.build);
+    }
+    if (!package.install.empty()) {
+        run(package.install);
+    } else {
+        // Preserve the prefix baked into host executables while installing privately.
+        const auto temp = package.host ? build / ".host-install" : dest;
+        if (package.host) {
+            fs::create_directory(temp);
+        }
+        if (package.cmake) {
+            auto installEnv = env;
+            installEnv["DESTDIR"] = temp.string();
+            Command({"cmake", "--install", build.string()}, std::move(installEnv), execution).run();
+        } else {
+            Command({"make", "DESTDIR=" + temp.string(), "install"}, env, execution).run();
+        }
+        if (package.host) {
+            copyInstallation(temp / context.host.relative_path(), dest);
+        }
+    }
+    run(package.post_install);
+}
 } // namespace
 
 fs::path PackageBuilder::build(const Package& package) const {
@@ -101,26 +275,27 @@ fs::path PackageBuilder::build(const Package& package) const {
         fetcher_.unpack(package.source, context_.work / package.name, package.input.archive);
     const auto layer = context_.layers / package.name;
     fs::create_directory(layer);
-    const Env slots{{"config", package.input.config.string()},
-                    {"destdir", layer.string()},
-                    {"jobs", std::to_string(context_.jobs)},
-                    {"recipe", package.input.recipe.parent_path().string()},
-                    {"cross", context_.compiler.cross.string()},
-                    {"sysroot", context_.compiler.sysroot.string()}};
-    auto env = buildEnvironment(context_.work, context_.architecture);
-    env["LIGHTROOT_DEPS"] = context_.layers.string();
-    for (const auto* command : {&package.configure, &package.build, &package.install}) {
-        if (command->empty()) {
-            continue;
-        }
-        Args step;
-        for (const auto& arg : *command) {
-            step.push_back(argument(arg, slots));
-        }
-        Command(std::move(step), env, {.directory = source, .clean = true}).run();
+    const auto dest = package.staging ? context_.work / package.name / ".install" : layer;
+    if (package.staging) {
+        fs::create_directory(dest);
     }
-    if (!fs::is_directory(fs::symlink_status(layer)) || fs::is_empty(layer)) {
+    const auto env = packageEnvironment(context_, package);
+    runSteps(package, context_, source, dest, env);
+    if (!fs::is_directory(fs::symlink_status(dest)) || fs::is_empty(dest)) {
         throw std::runtime_error("Package installed no files: " + package.name);
+    }
+    if (package.host) {
+        copyInstallation(dest, context_.host);
+    } else if (package.staging) {
+        copyInstallation(dest, context_.staging);
+        if (package.runtime_files.empty()) {
+            copyInstallation(dest, layer, true);
+        } else {
+            selectRuntime(dest, layer, package.runtime_files);
+        }
+    }
+    if (package.strip) {
+        stripInstallation(layer, context_.compiler.cross, env);
     }
     return layer;
 }
@@ -131,19 +306,32 @@ void buildNative(const NativeProfile& profile, const std::string& architecture,
     const SourceFetcher fetcher(profile.cache);
     BuildContext context{.work = work / "sources",
                          .layers = work / "packages",
+                         .host = work / "host",
+                         .staging = work / "staging",
                          .compiler = {},
+                         .cflags = {},
                          .architecture = architecture,
                          .jobs = profile.jobs};
     fs::create_directory(context.work);
     fs::create_directory(context.layers);
+    fs::create_directory(context.host);
+    fs::create_directory(context.staging);
     if (profile.toolchain) {
         const auto runtime = work / "runtime";
         context.compiler = installToolchain(*profile.toolchain, fetcher, work / "sdk", runtime);
+        context.cflags = profile.toolchain->cflags;
+        if (profile.toolchain->strip) {
+            stripInstallation(runtime, context.compiler.cross,
+                              buildEnvironment(work, architecture));
+        }
         layers.push_back(runtime);
     }
     const PackageBuilder builder(context, fetcher);
     for (const auto* pkg : order.packages()) {
-        layers.push_back(builder.build(*pkg));
+        const auto layer = builder.build(*pkg);
+        if (!pkg->host) {
+            layers.push_back(layer);
+        }
     }
 }
 } // namespace lightroot

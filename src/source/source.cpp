@@ -125,8 +125,11 @@ void extract(const fs::path& file, const fs::path& root, const fs::path& directo
 
     // Reject absolute input names before prefixing our own absolute root. This
     // keeps extraction independent of the process working directory.
+    // Release tarballs order generated configure/Makefile inputs by mtime. Replacing
+    // that with extraction order makes make invoke a particular upstream automake.
     constexpr int FLAGS = ARCHIVE_EXTRACT_SECURE_NODOTDOT | ARCHIVE_EXTRACT_SECURE_SYMLINKS |
-                          ARCHIVE_EXTRACT_NO_OVERWRITE | ARCHIVE_EXTRACT_PERM;
+                          ARCHIVE_EXTRACT_NO_OVERWRITE | ARCHIVE_EXTRACT_PERM |
+                          ARCHIVE_EXTRACT_TIME;
     archive_entry* entry = nullptr;
     for (;;) {
         const int result = archive_read_next_header(input, &entry);
@@ -167,10 +170,34 @@ SourceFetcher::SourceFetcher(fs::path cache) : cache_(std::move(cache)) {}
 
 fs::path SourceFetcher::unpack(const Source& source, const fs::path& destination,
                                const fs::path& local) const {
-    const auto& directory = source.directory;
-    if (directory.empty() || directory != directory.filename() || directory == "." ||
-        directory == "..") {
-        throw std::runtime_error("Invalid source directory: " + directory.string());
+    if (!source.local.empty()) {
+        // Never configure or patch the user's checkout in place. Only plain files and
+        // directories belong in a local package, just as recorded by the input manifest.
+        if (!fs::is_directory(fs::symlink_status(source.local)) ||
+            !fs::create_directory(destination)) {
+            throw std::runtime_error("Invalid local source or destination: " +
+                                     source.local.string());
+        }
+        const auto root = fs::canonical(destination) / "src";
+        fs::create_directory(root);
+        for (const auto& item : fs::recursive_directory_iterator(source.local)) {
+            const auto path = root / item.path().lexically_relative(source.local);
+            const auto status = item.symlink_status();
+            if (fs::is_directory(status)) {
+                fs::create_directory(path);
+            } else if (fs::is_regular_file(status)) {
+                fs::copy_file(item.path(), path);
+            } else {
+                throw std::runtime_error("Invalid local source entry: " + item.path().string());
+            }
+        }
+        return root;
+    }
+    const bool single = !source.filename.empty();
+    const auto& name = single ? source.filename : source.directory;
+    if (single != source.directory.empty() || name.empty() || name != name.filename() ||
+        name == "." || name == "..") {
+        throw std::runtime_error("Invalid source name: " + name.string());
     }
     if (mkdir(destination.c_str(), 0700) != 0) {
         throw std::system_error(errno, std::generic_category(), destination.string());
@@ -178,8 +205,13 @@ fs::path SourceFetcher::unpack(const Source& source, const fs::path& destination
     Scratch scratch{destination};
     const auto root = fs::canonical(destination);
     populate(cache_, source.download, local);
-    extract(cache_.fileFor(source.download), root, directory);
+    const auto cached = cache_.fileFor(source.download);
+    if (single) {
+        fs::copy_file(cached, root / name);
+    } else {
+        extract(cached, root, name);
+    }
     scratch.path.clear();
-    return root / directory;
+    return single ? root : root / name;
 }
 } // namespace lightroot

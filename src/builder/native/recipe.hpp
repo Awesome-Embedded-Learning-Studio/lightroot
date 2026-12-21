@@ -31,7 +31,11 @@ struct Package {
     Source source;
     std::string name, version;
     std::vector<std::string> depends;
-    Args configure, build, install;
+    bool host = false, staging = false, autotools = false, cmake = false, strip = false;
+    bool preserve_existing = false;
+    std::vector<std::filesystem::path> patches;
+    Args configure_args, runtime_files;
+    std::vector<Args> prepare, configure, build, install, post_install;
 };
 
 /**
@@ -43,6 +47,8 @@ struct Toolchain {
     RecipeInput input;
     Source source;
     std::string architecture, cross_prefix, sysroot;
+    Args cflags;
+    bool strip = false;
     std::vector<std::string> runtime_files, exclude;
     std::map<std::filesystem::path, std::filesystem::path> links;
 };
@@ -54,6 +60,7 @@ struct Toolchain {
  */
 struct NativeProfile {
     std::filesystem::path cache;
+    bool package_cache = false, export_sdk = false, sdk_archive = false;
     unsigned jobs = 1;
     std::optional<Toolchain> toolchain;
     std::vector<Package> packages;

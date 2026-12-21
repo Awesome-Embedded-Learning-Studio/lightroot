@@ -1,4 +1,4 @@
-lightroot_library(lightroot_assembler rootfs::assembler assembly.cpp archive.cpp)
+lightroot_library(lightroot_assembler rootfs::assembler assembly.cpp archive.cpp import.cpp)
 target_link_libraries(lightroot_assembler PRIVATE LibArchive::LibArchive)
 
 lightroot_library(lightroot_validator rootfs::validator validate.cpp)

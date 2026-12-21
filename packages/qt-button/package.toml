@@ -1,0 +1,13 @@
+[source]
+local = "src"
+
+[package]
+name = "qt-button"
+version = "1"
+cmake = true
+strip = true
+depends = ["qt6base"]
+configure_args = [
+    "-DQT_HOST_PATH={host}", "-DQT_HOST_PATH_CMAKE_DIR={host}/lib/cmake",
+    "-DQt6_DIR={staging}/usr/lib/cmake/Qt6",
+]

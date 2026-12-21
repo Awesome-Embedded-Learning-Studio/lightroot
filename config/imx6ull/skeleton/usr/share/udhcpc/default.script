@@ -1,0 +1,23 @@
+#!/bin/sh
+# BusyBox udhcpc IPv4 lease hook for the board's Ethernet port.
+set -ef
+: "${interface:?missing network interface}"
+case "$1" in
+    deconfig)
+        ifconfig "$interface" 0.0.0.0 up
+        : > /run/resolv.conf
+        ;;
+    bound|renew)
+        ifconfig "$interface" "$ip" ${subnet:+netmask "$subnet"} up
+        if [ -n "$router" ]; then
+            ip route replace default via "${router%% *}" dev "$interface"
+        fi
+        for server in $dns; do
+            printf 'nameserver %s\n' "$server"
+        done > /run/resolv.conf
+        ;;
+esac
+set +f
+for hook in /usr/share/udhcpc/default.script.d/*; do
+    [ ! -x "$hook" ] || "$hook" "$1"
+done

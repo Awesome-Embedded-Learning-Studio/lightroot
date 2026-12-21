@@ -1,0 +1,6 @@
+auto lo
+iface lo inet loopback
+
+# Leave kernel-configured Ethernet alone on NFS boots. Use ifup eth0 locally.
+iface eth0 inet dhcp
+    pre-up /etc/network/nfs_check

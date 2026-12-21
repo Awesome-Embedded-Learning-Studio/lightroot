@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Window</class>
+ <widget class="QWidget" name="Window">
+  <property name="geometry"><rect><x>0</x><y>0</y><width>480</width><height>272</height></rect></property>
+  <property name="windowTitle"><string>LightRoot · Qt Widgets</string></property>
+  <layout class="QVBoxLayout" name="layout">
+   <property name="spacing"><number>0</number></property>
+   <property name="leftMargin"><number>26</number></property>
+   <property name="rightMargin"><number>26</number></property>
+   <property name="topMargin"><number>12</number></property>
+   <property name="bottomMargin"><number>26</number></property>
+   <item>
+    <layout class="QHBoxLayout" name="header">
+     <item><widget class="QLabel" name="brand">
+      <property name="text"><string>LightRoot</string></property>
+     </widget></item>
+     <item alignment="Qt::AlignRight"><widget class="QLabel" name="platform">
+      <property name="text"><string>i.MX6ULL   /   Qt %1</string></property>
+     </widget></item>
+    </layout>
+   </item>
+   <item><spacer name="inset">
+    <property name="orientation"><enum>Qt::Vertical</enum></property>
+    <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+    <property name="sizeHint"><size><width>0</width><height>10</height></size></property>
+   </spacer></item>
+   <item><widget class="QWidget" name="rule" native="true">
+    <property name="minimumSize"><size><width>0</width><height>1</height></size></property>
+    <property name="maximumSize"><size><width>16777215</width><height>1</height></size></property>
+   </widget></item>
+   <item><spacer name="aboveTitle">
+    <property name="orientation"><enum>Qt::Vertical</enum></property>
+    <property name="sizeHint"><size><width>0</width><height>16</height></size></property>
+   </spacer></item>
+   <item alignment="Qt::AlignCenter"><widget class="QLabel" name="greeting">
+    <property name="text"><string>你好，世界！</string></property>
+   </widget></item>
+   <item alignment="Qt::AlignCenter"><widget class="QLabel" name="translation">
+    <property name="text"><string>Hello, world!</string></property>
+   </widget></item>
+   <item><spacer name="aboveButton">
+    <property name="orientation"><enum>Qt::Vertical</enum></property>
+    <property name="sizeHint"><size><width>0</width><height>20</height></size></property>
+   </spacer></item>
+   <item alignment="Qt::AlignHCenter"><widget class="QPushButton" name="button">
+    <property name="minimumSize"><size><width>240</width><height>56</height></size></property>
+    <property name="maximumSize"><size><width>428</width><height>56</height></size></property>
+    <property name="text"><string>点击次数   /   Clicks   %1</string></property>
+   </widget></item>
+  </layout>
+ </widget>
+</ui>

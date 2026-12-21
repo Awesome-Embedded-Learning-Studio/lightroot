@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+    start) syslogd -s 200 -b 1 ;;
+    stop) start-stop-daemon -K -q -n syslogd ;;
+    *) exit 1 ;;
+esac

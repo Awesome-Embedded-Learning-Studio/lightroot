@@ -1,0 +1,14 @@
+# Sans2.004, with OFL.txt copied from LICENSE at the same commit.
+[source]
+url = "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"
+bytes = 16437364
+sha256 = "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+filename = "NotoSansCJKsc-Regular.otf"
+
+[package]
+name = "noto-cjk"
+version = "2.004"
+install = [
+    ["install", "-Dm0644", "NotoSansCJKsc-Regular.otf", "{destdir}/usr/share/fonts/NotoSansCJKsc-Regular.otf"],
+    ["install", "-Dm0644", "{recipe}/OFL.txt", "{destdir}/usr/share/licenses/noto-cjk/OFL.txt"],
+]

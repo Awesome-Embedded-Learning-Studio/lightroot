@@ -1,0 +1,7 @@
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PAGER=more
+umask 022
+for script in /etc/profile.d/*.sh; do
+    [ ! -r "$script" ] || . "$script"
+done
+unset script

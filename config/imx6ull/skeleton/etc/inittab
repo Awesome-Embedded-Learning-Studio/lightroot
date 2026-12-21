@@ -1,0 +1,6 @@
+# BusyBox init on the i.MX6ULL debug UART. No network login service.
+::sysinit:/etc/init.d/rcS
+ttymxc0::respawn:/sbin/getty -L ttymxc0 115200 vt100
+::ctrlaltdel:/sbin/reboot
+::shutdown:/etc/init.d/rcK
+::shutdown:/bin/umount -a -r

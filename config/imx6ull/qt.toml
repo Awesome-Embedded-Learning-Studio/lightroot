@@ -1,0 +1,124 @@
+# Standalone i.MX6ULL rootfs with Qt 6 Widgets. No existing rootfs or desktop Qt required.
+[target]
+architecture = "arm"
+
+[native]
+jobs = 6
+cache = "out/.lightroot-cache"
+package_cache = true
+
+[native.toolchain]
+recipe = "toolchains/arm-gnu/armhf.toml"
+
+[[native.packages]]
+recipe = "packages/glibc-locale/package.toml"
+
+[[native.packages]]
+recipe = "packages/noto-cjk/package.toml"
+
+[[native.packages]]
+recipe = "packages/qt6base/host.toml"
+
+[[native.packages]]
+recipe = "packages/imx-sdma/package.toml"
+
+[[native.packages]]
+recipe = "packages/gperf/host.toml"
+
+[[native.packages]]
+recipe = "packages/eudev/host.toml"
+
+[[native.packages]]
+recipe = "packages/kmod/package.toml"
+
+[[native.packages]]
+recipe = "packages/util-linux/libs.toml"
+
+[[native.packages]]
+recipe = "packages/eudev/package.toml"
+
+[[native.packages]]
+recipe = "packages/qt6base/package.toml"
+
+[[native.packages]]
+recipe = "packages/qt-button/package.toml"
+
+[[native.packages]]
+recipe = "packages/ncurses/host.toml"
+
+[[native.packages]]
+recipe = "packages/ncurses/package.toml"
+
+[[native.packages]]
+recipe = "packages/alsa-lib/package.toml"
+
+[[native.packages]]
+recipe = "packages/alsa-utils/package.toml"
+
+[[native.packages]]
+recipe = "packages/busybox/imx6ull.toml"
+config = "config/imx6ull/busybox.config"
+
+[assemble]
+output = "out/imx6ull-qt"
+export_directory = true
+layers = ["config/imx6ull/skeleton", "config/imx6ull/qt"]
+directories = [
+    "/dev/pts", "/dev/shm", "/proc", "/sys", "/run", "/tmp", "/mnt", "/media", "/home",
+    "/root", "/opt", "/var/lib", "/var/empty", "/var/spool/cron/crontabs",
+    "/etc/network/if-pre-up.d", "/etc/network/if-up.d", "/etc/network/if-down.d",
+    "/etc/network/if-post-down.d", "/usr/share/udhcpc/default.script.d",
+]
+links."/linuxrc" = "bin/busybox"
+links."/etc/mtab" = "../proc/mounts"
+links."/etc/resolv.conf" = "../run/resolv.conf"
+links."/var/run" = "../run"
+links."/var/lock" = "../run/lock"
+links."/var/log" = "../run/log"
+links."/var/tmp" = "../tmp"
+permissions = [
+    { path = "/root", mode = 0o700 },
+    { path = "/tmp", mode = 0o1777 },
+    { path = "/etc/fstab", mode = 0o644 },
+    { path = "/etc/group", mode = 0o644 },
+    { path = "/etc/hostname", mode = 0o644 },
+    { path = "/etc/hosts", mode = 0o644 },
+    { path = "/etc/inittab", mode = 0o644 },
+    { path = "/etc/issue", mode = 0o644 },
+    { path = "/etc/network/interfaces", mode = 0o644 },
+    { path = "/etc/nsswitch.conf", mode = 0o644 },
+    { path = "/etc/passwd", mode = 0o644 },
+    { path = "/etc/profile", mode = 0o644 },
+    { path = "/etc/profile.d/qt.sh", mode = 0o644 },
+    { path = "/etc/securetty", mode = 0o600 },
+    { path = "/etc/shadow", mode = 0o600 },
+    { path = "/etc/shells", mode = 0o644 },
+    { path = "/var/spool/cron/crontabs", mode = 0o700 },
+    { path = "/bin/busybox", mode = 0o755 },
+    { path = "/etc/init.d/rcS", mode = 0o755 },
+    { path = "/etc/init.d/rcK", mode = 0o755 },
+    { path = "/etc/init.d/S01seedrng", mode = 0o755 },
+    { path = "/etc/init.d/S01syslogd", mode = 0o755 },
+    { path = "/etc/init.d/S02klogd", mode = 0o755 },
+    { path = "/etc/init.d/S02sysctl", mode = 0o755 },
+    { path = "/etc/init.d/S11modules", mode = 0o755 },
+    { path = "/etc/init.d/S40network", mode = 0o755 },
+    { path = "/etc/init.d/S50crond", mode = 0o755 },
+    { path = "/etc/network/nfs_check", mode = 0o755 },
+    { path = "/usr/share/udhcpc/default.script", mode = 0o755 },
+]
+required = [
+    "/etc/fstab", "/etc/inittab", "/etc/init.d/rcS", "/etc/init.d/rcK", "/etc/securetty",
+    "/etc/init.d/S10udevd", "/etc/init.d/S40network", "/usr/share/udhcpc/default.script",
+    "/lib/firmware/imx/sdma/sdma-imx6q.bin", "/lib/udev/hwdb.bin", "/lib/ld-linux-armhf.so.3",
+    "/usr/share/alsa/alsa.conf", "/usr/share/terminfo/v/vt100", "/usr/share/sounds/alsa/Front_Center.wav",
+    "/usr/lib/libQt6Core.so.6", "/usr/lib/libQt6Gui.so.6", "/usr/lib/libQt6Widgets.so.6",
+    "/usr/lib/qt6/plugins/platforms/libqlinuxfb.so", "/usr/share/fonts/NotoSansCJKsc-Regular.otf",
+    "/usr/lib/locale/C.utf8/LC_CTYPE", "/etc/profile.d/qt.sh",
+]
+programs = [
+    "/bin/busybox", "/bin/sh", "/sbin/init", "/linuxrc", "/sbin/getty", "/sbin/udevd",
+    "/usr/bin/udevadm", "/usr/bin/aplay", "/usr/bin/arecord", "/usr/bin/amixer",
+    "/usr/bin/alsamixer", "/usr/sbin/alsactl", "/usr/bin/alsaucm", "/usr/bin/speaker-test",
+    "/usr/bin/qt-button",
+]

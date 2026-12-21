@@ -1,0 +1,5 @@
+#!/bin/sh
+if grep -q ' / nfs[[:digit:]]* ' /proc/mounts; then
+    echo 'Keeping the kernel network configuration for the NFS root.' >&2
+    exit 1
+fi

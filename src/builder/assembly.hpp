@@ -24,6 +24,7 @@ namespace lightroot {
 struct AssemblyProfile {
     rootfs::Assembly inputs;
     std::filesystem::path output;
+    bool export_directory = false;
     std::vector<std::filesystem::path> required;
     rootfs::ElfChecks elf;
     std::optional<NativeProfile> native;

@@ -1,0 +1,21 @@
+[source]
+url = "https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.3.tar.xz"
+bytes = 9467224
+sha256 = "3330d873f0fceb5560b89a7dc14e4f3288bbd880e96903ed9b50ec2b5799e58b"
+directory = "util-linux-2.41.3"
+
+[package]
+name = "util-linux-libs"
+version = "2.41.3"
+staging = true
+autotools = true
+strip = true
+# The board only needs libblkid. Build it before eudev, without the udev tools.
+configure_args = [
+    "--disable-all-programs", "--enable-libblkid", "--disable-static",
+    "--disable-rpath", "--disable-makeinstall-chown", "--disable-year2038",
+    "--disable-asciidoc", "--disable-poman", "--disable-nls",
+    "--without-systemd", "--without-udev", "--without-ncurses", "--without-ncursesw",
+    "--without-python", "--without-selinux", "--without-readline", "--without-audit",
+    "--without-libmagic",
+]
