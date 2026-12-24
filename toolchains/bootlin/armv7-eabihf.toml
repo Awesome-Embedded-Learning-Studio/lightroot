@@ -1,0 +1,17 @@
+[source]
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2025.08-1.tar.xz"
+bytes = 83490352
+sha256 = "97d6fbaf19832002f3d6aa8fd31b2d29c1dc7b0752f4ae8ed35860fd33c1f9b4"
+directory = "armv7-eabihf--glibc--stable-2025.08-1"
+
+[toolchain]
+architecture = "arm"
+cross_prefix = "bin/arm-buildroot-linux-gnueabihf-"
+sysroot = "arm-buildroot-linux-gnueabihf/sysroot"
+
+# Patterns are relative to the SDK sysroot. Later layers can replace these files.
+# The single-level globs cover lib/ld-linux-armhf.so.3, libc.so.6, libgcc_s.so.1,
+# libm.so.6, libnss_files.so.2 under lib/ and usr/lib/libstdc++.so.6.
+[runtime]
+files = ["lib/*.so.[0-9]*", "usr/lib/*.so.[0-9]*"]
+exclude = ["lib/*.py", "usr/lib/*.py"]

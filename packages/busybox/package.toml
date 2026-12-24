@@ -8,14 +8,35 @@ directory = "busybox-1.38.0"
 name = "busybox"
 version = "1.38.0"
 
-# Commands run in the unpacked source tree. Each string is one argument.
-configure = ["cp", "{config}", ".config"]
+# Buildroot 2026.08.1's full BusyBox 1.38.0 patch set, under its original
+# numbering. Kept in the generic recipe: the patches are upstream fixes, not
+# board-specific. BusyBox is GPL-2.0-only; patch headers stay intact.
+# https://github.com/buildroot/buildroot/tree/2026.08.1/package/busybox
+patches = [
+    "1.38.0/0001-networking-libiproute-use-linux-if_packet.h-instead-.patch",
+    "1.38.0/0002-Makefile.flags-strip-non-l-arguments-returned-by-pkg.patch",
+    "1.38.0/0003-libbb-sockaddr2str-ensure-only-printable-characters-.patch",
+    "1.38.0/0004-nslookup-sanitize-all-printed-strings-with-printable.patch",
+    "1.38.0/0005-seedrng-fix-getrandom-detection-for-non-glibc-libc.patch",
+    "1.38.0/0006-tc-Fix-compilation-with-Linux-v6.8-rc1.patch",
+    "1.38.0/0007-awk.c-fix-CVE-2023-42366-bug-15874.patch",
+    "1.38.0/0008-hwclock-Check-for-SYS_settimeofday-before-calling-sy.patch",
+    "1.38.0/0009-syslogd-fix-wrong-OPT_locallog-flag-detection.patch",
+    "1.38.0/0010-testsuite-tar-tests-fix-test-after-cve-2025-46394.patch",
+    "1.38.0/0011-wget-dont-allow-control-characters-or-spaces-in-the-URL.patch",
+    "1.38.0/0012-netstat-sanitize-argv0-for-p-CVE-2024-58251.patch",
+]
+
+# Check the patched sources before configuring: a missing list entry must fail
+# even if the remaining patches apply cleanly. Two patches touch Makefile.flags.
+configure = [
+    ["sha256sum", "-c", "{recipe}/1.38.0/patched.sha256"],
+    ["cp", "{config}", ".config"],
+]
 build = [
-    "make", "-s", "-j{jobs}", "CROSS_COMPILE={cross}",
-    "CONFIG_EXTRA_CFLAGS=-fno-pie", "CONFIG_EXTRA_LDFLAGS=-no-pie", "busybox",
+    "sh", "{recipe}/make.sh", "-j{jobs}", "CROSS_COMPILE={cross}", "busybox",
 ]
 install = [
-    "make", "-s", "-j{jobs}", "CROSS_COMPILE={cross}",
-    "CONFIG_EXTRA_CFLAGS=-fno-pie", "CONFIG_EXTRA_LDFLAGS=-no-pie",
+    "sh", "{recipe}/make.sh", "-j{jobs}", "CROSS_COMPILE={cross}",
     "CONFIG_PREFIX={destdir}", "install",
 ]
