@@ -6,6 +6,8 @@ add_test(NAME prototype COMMAND proto_tests WORKING_DIRECTORY "${PROJECT_SOURCE_
 
 find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME header-dependencies COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.py" "${CMAKE_COMMAND}")
     add_test(NAME native COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/native.py" $<TARGET_FILE:lightroot>)
     add_test(NAME native-cache COMMAND "${Python3_EXECUTABLE}"

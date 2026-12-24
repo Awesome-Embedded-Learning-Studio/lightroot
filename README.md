@@ -28,6 +28,20 @@ build/lightroot --sdk --output out/qt-release config/imx6ull/qt.toml
 
 下面介绍的独立检查和委托构建仍属于[开发计划](TODO.md)。
 
+## 离线编译 LightRoot
+
+如果开发电脑不能访问 GitHub，可以把三个库的头文件复制过来，再配置 LightRoot。以下路径均指向包含命名空间子目录的目录，例如 `vendor/spdlog/include/spdlog/spdlog.h`。spdlog 需要保留自带的 fmt。
+
+```bash
+cmake -S . -B build-offline -DLIGHTROOT_FETCH_DEPS=OFF \
+    -DJSON_INCLUDE_DIR="$PWD/vendor/json/include" \
+    -DTOML_INCLUDE_DIR="$PWD/vendor/tomlplusplus/include" \
+    -DSPDLOG_INCLUDE_DIR="$PWD/vendor/spdlog/include"
+cmake --build build-offline -j4
+```
+
+JSON 和 TOML 也可以分别提供单文件 `json.hpp` 和 `toml.hpp` 所在的目录。在线时这两个文件下载失败最多尝试三次，校验失败会立即中止。spdlog 通过 CPM 下载并解压，不运行上游的 CMake 项目。这个开关只管编译 LightRoot 的依赖，构建目标系统还要另行准备工具链和软件包源码。
+
 ## 检查现成的 rootfs
 
 你可以单独使用 lightroot 的分析工具或校验工具。即使是其他工具生成的 rootfs，你也不必重新构建就能直接检查。
