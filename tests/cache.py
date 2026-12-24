@@ -235,6 +235,61 @@ put('payload', 'complete')
         with tarfile.open(self.output / 'rootfs.tar') as tar:
             self.assertEqual(tar.extractfile('./payload').read(), b'complete')
 
+    def test_concurrent_builds_publish_one_complete_installation(self):
+        self.package('parallel', "put('value', 'ready')")
+        profile = self.cwd / 'profile.toml'
+        profile.write_text(f"""[assemble]
+output = 'unused'
+[native]
+cache = 'cache'
+package_cache = true
+packages = [{self.packages['parallel']}]
+""")
+
+        def start(name):
+            return subprocess.Popen([LIGHTROOT, '--output', name, profile], cwd=self.cwd,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+        with start('one') as first, start('two') as second:
+            for run in (first, second):
+                text, _ = run.communicate(timeout=30)
+                self.assertEqual(run.returncode, 0, text)
+        self.assertEqual((self.cwd / 'ran').read_text(), 'parallel\n')
+        hits = []
+        for name in ('one', 'two'):
+            root = self.cwd / name
+            hits.append(json.loads((root / 'build.json').read_text())['packages'][0]['cache_hit'])
+            with tarfile.open(root / 'rootfs.tar') as tar:
+                self.assertEqual(tar.extractfile('./value').read(), b'ready')
+        self.assertCountEqual(hits, [False, True])
+
+    def test_permissions_link_target_and_private_work_copy(self):
+        self.package('asset', """\
+put('a', 'original').chmod(0o755)
+put('b', 'other')
+(dest / 'link').symlink_to('a')
+""")
+        keys = self.build('asset')
+        runtime = self.cache / keys['asset'] / 'runtime'
+        (runtime / 'a').chmod(0o644)
+        self.build('asset')
+        self.assertEqual((runtime / 'a').stat().st_mode & 0o777, 0o755)
+        (runtime / 'link').unlink()
+        (runtime / 'link').symlink_to('b')
+        self.build('asset')
+        self.assertEqual(os.readlink(runtime / 'link'), 'a')
+        self.package('consumer', """\
+(deps / 'asset/a').write_text('private change')
+put('done', 'ok')
+""", "depends=['asset']")
+        self.build('consumer')
+        self.assertEqual((runtime / 'a').read_text(), 'original')
+        with tarfile.open(self.output / 'rootfs.tar') as tar:
+            self.assertEqual(tar.extractfile('./a').read(), b'original')
+        self.build()
+        with tarfile.open(self.output / 'rootfs.tar') as tar:
+            self.assertEqual(tar.extractfile('./a').read(), b'original')
+
 
 if __name__ == '__main__':
     LIGHTROOT = Path(sys.argv.pop(1)).resolve(strict=True)

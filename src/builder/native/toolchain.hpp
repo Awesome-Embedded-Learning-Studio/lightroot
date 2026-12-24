@@ -18,15 +18,21 @@ struct CompilerPaths {
 };
 
 /**
- * @brief Select the runtime layer from a verified SDK. The SDK itself is
- * never a guest layer.
+ * @brief Unpack the compiler only for builds that need it or export a kit.
  * @param [in] spec The toolchain description from the native profile.
  * @param [in] fetcher The source fetcher used to obtain the SDK.
  * @param [in] work The private work directory of this build.
- * @param [in] runtime The runtime layer directory.
  * @return The compiler paths of the installed SDK.
  */
-[[nodiscard]] CompilerPaths installToolchain(const Toolchain& spec, const SourceFetcher& fetcher,
-                                             const std::filesystem::path& work,
-                                             const std::filesystem::path& runtime);
+[[nodiscard]] CompilerPaths unpackToolchain(const Toolchain& spec, const SourceFetcher& fetcher,
+                                            const std::filesystem::path& work);
+
+/**
+ * @brief Select the target runtime files and links from a verified compiler sysroot.
+ * @param[in] spec The toolchain recipe.
+ * @param[in] paths Paths of the extracted compiler.
+ * @param[in] runtime New target runtime directory.
+ */
+void installRuntime(const Toolchain& spec, const CompilerPaths& paths,
+                    const std::filesystem::path& runtime);
 } // namespace lightroot

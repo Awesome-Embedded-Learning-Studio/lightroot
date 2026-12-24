@@ -32,3 +32,16 @@ QEMU 需要支持 i.MX6UL LCDIF 显示控制器和 QMP（QEMU 的管理协议）
 完成常规检查后，脚本在串口 Shell 中设置 `LC_ALL=C.UTF-8`、`QT_QPA_PLATFORM=linuxfb`、`QT_QPA_FB_DISABLE_INPUT=1`，执行 `/usr/bin/qt-button --probe`。它等到程序单独打印 `LR_QT_READY`，通过 QMP 读取初始画面，再发送 `click`，等到 `LR_QT_CLICKED` 后读取第二张画面。两张截图必须不同，初始画面的 `#173b7d` 和点击后画面的 `#e64419` 各自至少占整屏像素的 15%。脚本最后发送 `quit` 并核对程序退出码为 0。
 
 `click` 由程序在内部触发按钮动作，验证的是界面响应和屏幕重绘，不覆盖触摸屏或鼠标输入驱动。截图来自 QEMU 显示控制器，程序单独报告绘制完成不足以通过检查。
+
+## 验证 SDK 搬迁和应用增量更新
+
+先按[构建说明](../../config/imx6ull/README.md#独立编译与更新应用)生成 `out/qt-release`。安装 Bubblewrap、CMake、Ninja、pkg-config、GNU tar 和 binutils。运行以下命令时 `out/sdk-apps` 必须尚不存在。如果已经手工安装到该目录，请另选新路径并同步修改组装配置。
+
+```bash
+python3 tools/imx6ull/test-sdk.py out/qt-release/sdk.tar.gz \
+    --examples ../imx-forge/examples --install-dir out/sdk-apps
+build/lightroot tools/imx6ull/update-apps.toml
+python3 tools/imx6ull/boot.py out/qt-app-update/rootfs.tar --qt --screenshots out/boot/sdk-update
+```
+
+省略 `--examples` 时只编译仓库里的 Qt 按钮。脚本在隔离环境中解压 SDK，隐藏原构建目录和系统 Qt，检查目标库路径及 ARM ELF，验证不改源码时 Ninja 无需执行命令，改动样式后只重新生成资源、编译资源对象和链接。`--install-dir` 导出的是改过按钮文字颜色的版本。`--examples` 还会交叉编译和安装 imx-forge 的按钮、光照计、水平仪。`boot.py --qt` 自动操作的是 LightRoot 按钮，不测试其他三个应用的传感器或界面。

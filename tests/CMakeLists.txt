@@ -10,6 +10,8 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_CURRENT_SOURCE_DIR}/native.py" $<TARGET_FILE:lightroot>)
     add_test(NAME native-cache COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/cache.py" $<TARGET_FILE:lightroot>)
+    add_test(NAME native-sdk COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/sdk.py" $<TARGET_FILE:lightroot>)
     add_test(NAME assembly COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/assembly.py" $<TARGET_FILE:lightroot>)
     add_test(NAME assembly-ext2 COMMAND "${Python3_EXECUTABLE}"

@@ -64,7 +64,8 @@ public:
                     throw std::invalid_argument("Expected a directory after --output");
                 }
                 output = std::filesystem::absolute(argv[pos]);
-                while (output != output.root_path() && (output.filename().empty() || output.filename() == ".")) {
+                while (output != output.root_path() &&
+                       (output.filename().empty() || output.filename() == ".")) {
                     output = output.parent_path();
                 }
             } else {

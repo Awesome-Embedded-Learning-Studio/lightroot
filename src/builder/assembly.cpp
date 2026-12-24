@@ -65,7 +65,8 @@ void checkLocations(const AssemblyProfile& profile) {
         throw std::runtime_error("Refusing to replace existing output: " + profile.output.string());
     }
     const auto& base = profile.inputs.base_archive;
-    if (!base.empty() && (!fs::is_regular_file(fs::symlink_status(base)) || within(base, profile.output))) {
+    if (!base.empty() &&
+        (!fs::is_regular_file(fs::symlink_status(base)) || within(base, profile.output))) {
         throw std::invalid_argument("Missing or overlapping base archive: " + base.string());
     }
     // An output must never become part of an input, even through a parent symlink.
@@ -151,9 +152,13 @@ void assembleInto(const AssemblyProfile& profile, const fs::path& output, const 
         const auto results = buildNative(*profile.native, arch, work, inputs.layers);
         if (profile.native->package_cache) {
             for (auto& entry : record.at("packages")) {
-                const auto& result = results.at(entry.at("name").get<std::string>());
+                const auto& result = results.packages.at(entry.at("name").get<std::string>());
                 entry["cache_hit"] = result.hit;
                 entry["cache_key"] = result.key;
+            }
+            if (profile.native->toolchain) {
+                record["toolchain"]["runtime_cache_hit"] = results.runtime.hit;
+                record["toolchain"]["runtime_cache_key"] = results.runtime.key;
             }
         }
         for (const auto& pkg : profile.native->packages) {

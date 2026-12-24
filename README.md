@@ -18,6 +18,14 @@ build/lightroot config/imx6ull/arm.toml
 
 需要图形界面时，按 [Qt Base 构建说明](config/imx6ull/README.md#qt-base)准备 Ninja 和 QEMU 用户态工具，改用 `build/lightroot config/imx6ull/qt.toml`。它独立构建 Qt 6.9.1 的 Core、Gui、Widgets 和 LinuxFB，输出到 `out/imx6ull-qt/`。已有内核和设备树时，可以[在 QEMU 中检查启动并截取按钮点击前后的画面](tools/imx6ull/README.md)。
 
+开发应用时，可以一次导出 SDK 和对应的根文件系统：
+
+```bash
+build/lightroot --sdk --output out/qt-release config/imx6ull/qt.toml
+```
+
+解压 `out/qt-release/sdk.tar.gz` 后，应用工程可以直接使用里面的 CMake 工具链文件，不需要安装 LightRoot。两份 i.MX6ULL 配置都开启了软件包缓存。只改应用时还可以直接在原归档上叠加新程序，见[独立编译与更新应用](config/imx6ull/README.md#独立编译与更新应用)。
+
 下面介绍的独立检查和委托构建仍属于[开发计划](TODO.md)。
 
 ## 检查现成的 rootfs

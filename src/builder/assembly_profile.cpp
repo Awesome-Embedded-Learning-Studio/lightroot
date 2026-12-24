@@ -162,8 +162,10 @@ AssemblyProfile parseAssembly(const toml::table& doc) {
             spec.files.emplace(path.str(), fs::absolute(text(source, "files")));
         }
     }
-    if (spec.base_archive.empty() && spec.layers.empty() && spec.files.empty() && !result.native && !result.overlay) {
-        throw std::invalid_argument("Expected source layers, files, packages or an overlay");
+    if (spec.base_archive.empty() && spec.layers.empty() && spec.files.empty() && !result.native &&
+        !result.overlay) {
+        throw std::invalid_argument(
+            "Expected a base archive, layers, files, packages or an overlay");
     }
     if (const auto* links = input.get("links")) {
         for (const auto& [path, target] : table(*links, "links")) {

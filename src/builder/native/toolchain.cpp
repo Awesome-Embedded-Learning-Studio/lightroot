@@ -7,13 +7,17 @@
 namespace lightroot {
 namespace fs = std::filesystem;
 
-CompilerPaths installToolchain(const Toolchain& spec, const SourceFetcher& fetcher,
-                               const fs::path& work, const fs::path& runtime) {
+CompilerPaths unpackToolchain(const Toolchain& spec, const SourceFetcher& fetcher,
+                              const fs::path& work) {
     const auto root = fetcher.unpack(spec.source, work, spec.input.archive);
     CompilerPaths paths{.cross = root / spec.cross_prefix, .sysroot = root / spec.sysroot};
     if (!fs::is_directory(paths.sysroot) || !fs::is_directory(paths.cross.parent_path())) {
         throw std::runtime_error("SDK layout does not match " + spec.input.recipe.string());
     }
+    return paths;
+}
+
+void installRuntime(const Toolchain& spec, const CompilerPaths& paths, const fs::path& runtime) {
     fs::create_directory(runtime);
     if (!spec.runtime_files.empty()) {
         selectRuntime(paths.sysroot, runtime, spec.runtime_files, spec.exclude);
@@ -30,6 +34,5 @@ CompilerPaths installToolchain(const Toolchain& spec, const SourceFetcher& fetch
         }
         fs::create_symlink(target, parent / guest.filename());
     }
-    return paths;
 }
 } // namespace lightroot

@@ -21,9 +21,9 @@ python3 tools/validate --check-files --strict-order config/imx6ull/arm.toml
 build/lightroot config/imx6ull/arm.toml
 ```
 
-校验工具需要 Python 3.11 或更高版本。`native.jobs` 控制单个包的 Make 或 Ninja 并行度。第一次运行按配方下载源码和 [Arm GNU 15.2.rel1](../../toolchains/arm-gnu/armhf.toml)，按字节数和 SHA-256 校验，在 `out/.lightroot-cache` 缓存。缓存只复用下载，不复用上次的编译目录。离线时可以在 `native.toolchain` 或使用外部源码的 `[[native.packages]]` 内设置 `archive` 指向本地输入文件。路径从执行命令的目录解析，补丁和 `source.local` 路径相对于各自的配方。
+校验工具需要 Python 3.11 或更高版本。`native.jobs` 控制单个包的 Make 或 Ninja 并行度。第一次运行按配方下载源码和 [Arm GNU 15.2.rel1](../../toolchains/arm-gnu/armhf.toml)，按字节数和 SHA-256 校验，在 `out/.lightroot-cache` 缓存。离线时可以在 `native.toolchain` 或使用外部源码的 `[[native.packages]]` 内设置 `archive` 指向本地输入文件。路径从执行命令的目录解析，补丁和 `source.local` 路径相对于各自的配方。
 
-构建成功后发布整个 `out/imx6ull`。为保护已有产物，程序拒绝覆盖现存输出目录。再次构建可复制一份配置，修改 `[assemble]` 的 `output` 后运行新配置。
+构建成功后发布整个 `out/imx6ull`。程序拒绝覆盖现存输出目录。再次构建时可以用 `build/lightroot --output out/arm-next config/imx6ull/arm.toml` 选择新目录，原目录和配置里的缓存位置不变。
 
 | 输出 | 用法 |
 | --- | --- |
@@ -59,9 +59,53 @@ python3 tools/imx6ull/boot.py out/imx6ull-qt/rootfs.tar --qt --screenshots out/b
 
 在开发板上，串口登录后执行 `qt-button` 即可全屏运行[示例](../../packages/qt-button/src/)。按钮按下后计数增加，背景在蓝色和橙色之间切换。`Ctrl+C` 退出。需要内核提供 `/dev/fb0` 和 evdev 输入设备。遇到插件加载问题可执行 `QT_DEBUG_PLUGINS=1 qt-button`。默认设置见 [qt.sh](qt/etc/profile.d/qt.sh)。[模拟器检查](../../tools/imx6ull/README.md#验证-qt-在模拟-lcd-上的显示)对比真实帧缓冲画面，但程序内部触发点击，不能代替触摸屏测试。
 
-两份 Qt 配方共用同一份 Qt Base 6.9.1 源码。先用[开发电脑的编译器](../../packages/qt6base/host.toml)生成 `moc`、`uic` 和 `rcc`，再通过 `QT_HOST_PATH` 让 [ARM 构建](../../packages/qt6base/package.toml)使用这批工具。示例在构建过程中使用 Staging 里的 Qt CMake 配置，编译自己的信号槽、界面和资源。构建完成后不保留 SDK。目标系统不安装 qmake 等交叉开发工具，imx-forge 的校验脚本可能提示缺少 qmake，不影响运行。
+两份 Qt 配方共用同一份 Qt Base 6.9.1 源码。先用[开发电脑的编译器](../../packages/qt6base/host.toml)生成 `moc`、`uic` 和 `rcc`，再通过 `QT_HOST_PATH` 让 [ARM 构建](../../packages/qt6base/package.toml)使用这批工具。示例在构建过程中使用 Staging 里的 Qt CMake 配置，编译自己的信号槽、界面和资源。默认不导出 SDK。目标系统不安装 qmake 等交叉开发工具，imx-forge 的校验脚本可能提示缺少 qmake，不影响运行。
 
 本配置采用 Qt Widgets 和 LinuxFB 软件绘制，不依赖 GPU、X11 或 Wayland。字体由 Qt 内置的 FreeType 和 HarfBuzz 处理，`QT_QPA_FONTDIR` 指向包含 Noto Sans CJK SC 的目录。`LANG=C.UTF-8` 还需要 glibc 数据，因此用 `qemu-arm-static` 运行 [ARM 工具链的 localedef](../../packages/glibc-locale/src/install.py) 生成目标语言环境。此配置不含 Qt Quick、QML、Multimedia、Network、SQL、XML、Fontconfig 和 tslib。
+
+## 独立编译与更新应用
+
+用一份配置生成相互匹配的根文件系统和 SDK。以下命令在仓库根目录运行，输出路径需要是新的：
+
+```bash
+build/lightroot --sdk --output out/qt-release config/imx6ull/qt.toml
+```
+
+`--sdk` 等价于在 `[native]` 下设置 `export_sdk = true` 和 `sdk_archive = true`。只设前者就只输出 SDK 目录。两者都需要 `[native.toolchain]`。输出目录内的 `sdk/` 可以直接用，`sdk.tar.gz` 可以复制到另一台兼容的 x86_64 Linux 开发电脑。开发工具依赖系统的 glibc 和 libstdc++，换机前要确认版本兼容。这里的可迁移指换安装路径，不保证跨操作系统、跨 CPU 或在较老发行版上运行。
+
+归档顶层是 `sdk/`。只解压可信归档，保留目录结构。`toolchain/` 放 Arm GNU 编译器及其系统库，`host/` 放运行在开发电脑上的代码生成工具，`staging/` 提供 ARM 头文件、库和 CMake 包。`sdk.json` 记录目标架构、编译参数和软件包来源。优先使用 CMake，不使用 Qt 原来的 qmake 包装脚本。
+
+以下以 `packages/qt-button/src` 为例，也可以换成独立工程。使用解压后的 SDK 只需要 CMake、Ninja 等开发工具，不需要 LightRoot 或开发电脑上安装的 Qt。新位置首次配置请使用新的构建目录，后续改源码时保留 `out/button-build`，只需重复构建和安装两行。
+
+```bash
+mkdir -p out/relocated
+tar -xzf out/qt-release/sdk.tar.gz -C out/relocated
+kit="$PWD/out/relocated/sdk"
+cmake -S packages/qt-button/src -B out/button-build -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$kit/cmake/lightroot-toolchain.cmake" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build out/button-build --parallel 4
+DESTDIR="$PWD/out/sdk-apps" cmake --install out/button-build --strip
+```
+
+在 Bash 中使用 `source "$kit/environment-setup"` 可设置 Make、编译器和 pkg-config 所需的环境。建议在独立终端使用，避免交叉编译变量影响开发电脑上的其他构建。Make 或 Autotools 使用的路径不要含空格。更新应用时应使用干净的安装层，避免把已从项目中移除的旧文件再次打入镜像。
+
+回到 LightRoot 仓库，把应用安装目录覆盖在此前生成的归档上。示例配置见 [update-apps.toml](../../tools/imx6ull/update-apps.toml)。
+
+```bash
+build/lightroot tools/imx6ull/update-apps.toml
+python3 tools/imx6ull/boot.py out/qt-app-update/rootfs.tar --qt
+```
+
+`[assemble].base_archive` 接受 LightRoot 生成的未压缩 `rootfs.tar`。程序保留原系统中未被替换的文件及已有目录的元数据，按 `layers` 顺序添加或替换文件，再应用显式权限规则并验证新归档。它不执行原生软件包构建，也不修改原归档。它不会根据新目录中缺少的文件推断删除操作。新程序依赖的库或 Qt 插件如有变化，需要提供这些文件或重建基础系统。普通文件的 ELF 校验不能替代插件和硬件的实际运行检查。
+
+## 软件包缓存
+
+两份板级配置均启用 `[native].package_cache = true`。默认值为关闭，关闭后仍能复用下载。缓存存放在 `native.cache` 下的 `packages-v1/`，分别保存 Host 工具、Staging 开发文件和目标运行文件。未导出 SDK 且各包与工具链运行库都命中时，不解包整套编译器。导出 SDK 时仍需原始工具链。缓存不会保留原 CMake 或 Make 工作目录。
+
+`build.json` 中 `packages[].cache_hit` 和 `cache_key` 记录每次的复用情况，`toolchain.runtime_cache_hit` 记录工具链运行库的命中情况。缓存键包含配方、源码、本地文件权限与内容、补丁、配置、显式 `{recipe}/文件` 输入、工具链、架构、常用系统工具以及依赖的键。改动一个包会使依赖它的包重新构建。更改系统骨架或组装规则只需重新组装。缓存开启时，Host、Staging 和 `LIGHTROOT_DEPS` 只向每个包提供声明过的直接和传递依赖，请在 `depends` 中列出所需的包。
+
+只使用本机可信用户控制的缓存。LightRoot 会核对缓存内的文件集合、类型、权限、摘要和链接，损坏时重建。这不能防范同时篡改文件和清单的攻击。配方不是沙箱，脚本中自行读取的外部路径、网络响应和未追踪的系统依赖无法自动推断。请把输入放进 `source.local` 或作为字面量 `{recipe}/相对路径` 参数传给命令，做不到时关闭安装缓存或使用新的缓存目录。
 
 ## 启动与使用
 

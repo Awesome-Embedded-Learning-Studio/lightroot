@@ -1,0 +1,14 @@
+# Run from the LightRoot checkout. The SDK example installs into out/sdk-apps/.
+[target]
+architecture = "arm"
+
+[assemble]
+output = "out/qt-app-update"
+export_directory = true
+base_archive = "out/qt-release/rootfs.tar"
+layers = ["out/sdk-apps"]
+required = [
+    "/etc/inittab", "/etc/init.d/rcS", "/usr/lib/qt6/plugins/platforms/libqlinuxfb.so",
+    "/usr/share/fonts/NotoSansCJKsc-Regular.otf", "/usr/lib/locale/C.utf8/LC_CTYPE",
+]
+programs = ["/sbin/init", "/bin/sh", "/usr/bin/qt-button"]

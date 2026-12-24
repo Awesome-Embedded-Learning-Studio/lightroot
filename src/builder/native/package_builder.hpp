@@ -55,7 +55,10 @@ struct PackageResult {
     bool hit = false;
 };
 
-using BuildResults = std::map<std::string, PackageResult>;
+struct BuildResults {
+    std::map<std::string, PackageResult> packages;
+    PackageResult runtime;
+};
 
 /**
  * @brief Appends SDK and package layers in dependency order, leaving the
@@ -66,7 +69,9 @@ using BuildResults = std::map<std::string, PackageResult>;
  * @param [in,out] layers The layer list to extend.
  * @return Package cache decisions, empty when caching is disabled.
  */
-[[nodiscard]] BuildResults buildNative(const NativeProfile& profile, const std::string& architecture,
-                 const std::filesystem::path& work, std::vector<std::filesystem::path>& layers);
+[[nodiscard]] BuildResults buildNative(const NativeProfile& profile,
+                                       const std::string& architecture,
+                                       const std::filesystem::path& work,
+                                       std::vector<std::filesystem::path>& layers);
 
 } // namespace lightroot

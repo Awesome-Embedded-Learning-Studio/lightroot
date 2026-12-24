@@ -2,10 +2,12 @@
 
 #include "base/logging/log.hpp"
 #include "base/process/hook.hpp"
+#include "builder/native/cache.hpp"
 #include "builder/native/install.hpp"
 
 #include <cstdint>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 
 namespace lightroot {
@@ -102,7 +104,7 @@ private:
 
 Env packageEnvironment(const BuildContext& context, const Package& package) {
     auto env = buildEnvironment(context.work, context.architecture);
-    env["LIGHTROOT_DEPS"] = context.layers.string();
+    env["LIGHTROOT_DEPS"] = context.dependencies.string();
     env["PATH"] = (context.host / "bin").string() + ":" + env.at("PATH");
     if (package.host) {
         env["LD_LIBRARY_PATH"] = (context.host / "lib").string();
@@ -267,6 +269,43 @@ void runSteps(const Package& package, const BuildContext& context, const fs::pat
     }
     run(package.post_install);
 }
+
+// Cache keys name only declared dependencies. Limit automatic discovery to those
+// packages as well, including host code generators required transitively by Qt.
+BuildContext dependencyView(const BuildContext& base, const Package& pkg,
+                            const std::map<std::string, const Package*>& built) {
+    const auto work = base.work.parent_path();
+    const auto view = work / "views" / pkg.name;
+    auto context = base;
+    context.host = view / "host";
+    context.staging = view / "staging";
+    context.dependencies = view / "packages";
+    fs::create_directories(context.host);
+    fs::create_directory(context.staging);
+    fs::create_directory(context.dependencies);
+    std::set<std::string> seen;
+    auto pending = pkg.depends;
+    while (!pending.empty()) {
+        const auto name = pending.back();
+        pending.pop_back();
+        if (!seen.insert(name).second) {
+            continue;
+        }
+        const auto& dep = *built.at(name);
+        pending.insert(pending.end(), dep.depends.begin(), dep.depends.end());
+        const auto layer = base.layers / name;
+        // A consumer may edit files under LIGHTROOT_DEPS. Never let those edits
+        // reach the original layer that will be used to assemble the final image.
+        fs::copy(layer, context.dependencies / name,
+                 fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+        if (dep.host) {
+            copyInstallation(layer, context.host);
+        } else if (dep.staging) {
+            copyInstallation(work / "development" / name, context.staging);
+        }
+    }
+    return context;
+}
 } // namespace
 
 fs::path PackageBuilder::build(const Package& package) const {
@@ -275,7 +314,8 @@ fs::path PackageBuilder::build(const Package& package) const {
         fetcher_.unpack(package.source, context_.work / package.name, package.input.archive);
     const auto layer = context_.layers / package.name;
     fs::create_directory(layer);
-    const auto dest = package.staging ? context_.work / package.name / ".install" : layer;
+    const auto dest =
+        package.staging ? context_.work.parent_path() / "development" / package.name : layer;
     if (package.staging) {
         fs::create_directory(dest);
     }
@@ -284,10 +324,7 @@ fs::path PackageBuilder::build(const Package& package) const {
     if (!fs::is_directory(fs::symlink_status(dest)) || fs::is_empty(dest)) {
         throw std::runtime_error("Package installed no files: " + package.name);
     }
-    if (package.host) {
-        copyInstallation(dest, context_.host);
-    } else if (package.staging) {
-        copyInstallation(dest, context_.staging);
+    if (package.staging) {
         if (package.runtime_files.empty()) {
             copyInstallation(dest, layer, true);
         } else {
@@ -300,14 +337,15 @@ fs::path PackageBuilder::build(const Package& package) const {
     return layer;
 }
 
-void buildNative(const NativeProfile& profile, const std::string& architecture,
-                 const fs::path& work, std::vector<fs::path>& layers) {
+BuildResults buildNative(const NativeProfile& profile, const std::string& architecture,
+                         const fs::path& work, std::vector<fs::path>& layers) {
     const BuildOrder order(profile.packages);
     const SourceFetcher fetcher(profile.cache);
     BuildContext context{.work = work / "sources",
                          .layers = work / "packages",
                          .host = work / "host",
                          .staging = work / "staging",
+                         .dependencies = work / "packages",
                          .compiler = {},
                          .cflags = {},
                          .architecture = architecture,
@@ -316,22 +354,66 @@ void buildNative(const NativeProfile& profile, const std::string& architecture,
     fs::create_directory(context.layers);
     fs::create_directory(context.host);
     fs::create_directory(context.staging);
+    fs::create_directory(work / "development");
+    std::optional<PackageCache> cache;
+    if (profile.package_cache) {
+        cache.emplace(profile, architecture);
+    }
+    BuildResults results;
+    const auto ensureCompiler = [&] {
+        if (profile.toolchain && context.compiler.cross.empty()) {
+            context.compiler = unpackToolchain(*profile.toolchain, fetcher, work / "sdk");
+            context.cflags = profile.toolchain->cflags;
+        }
+    };
     if (profile.toolchain) {
         const auto runtime = work / "runtime";
-        context.compiler = installToolchain(*profile.toolchain, fetcher, work / "sdk", runtime);
-        context.cflags = profile.toolchain->cflags;
-        if (profile.toolchain->strip) {
-            stripInstallation(runtime, context.compiler.cross,
-                              buildEnvironment(work, architecture));
+        const auto buildRuntime = [&] {
+            ensureCompiler();
+            installRuntime(*profile.toolchain, context.compiler, runtime);
+            if (profile.toolchain->strip) {
+                stripInstallation(runtime, context.compiler.cross,
+                                  buildEnvironment(work, architecture));
+            }
+        };
+        if (cache) {
+            results.runtime = cache->runtime(runtime, buildRuntime);
+        } else {
+            buildRuntime();
+        }
+        if (profile.export_sdk) {
+            ensureCompiler();
         }
         layers.push_back(runtime);
     }
-    const PackageBuilder builder(context, fetcher);
+    std::map<std::string, const Package*> built;
     for (const auto* pkg : order.packages()) {
-        const auto layer = builder.build(*pkg);
+        const auto layer = context.layers / pkg->name;
+        const auto development = work / "development" / pkg->name;
+        if (cache) {
+            const auto result = cache->obtain(*pkg, results, layer, development, [&] {
+                if (!pkg->host) {
+                    ensureCompiler();
+                }
+                const auto view = dependencyView(context, *pkg, built);
+                (void)PackageBuilder(view, fetcher).build(*pkg);
+            });
+            results.packages.emplace(pkg->name, result);
+        } else {
+            (void)PackageBuilder(context, fetcher).build(*pkg);
+        }
+        built.emplace(pkg->name, pkg);
+        if (!cache || profile.export_sdk) {
+            if (pkg->host) {
+                copyInstallation(layer, context.host);
+            } else if (pkg->staging) {
+                copyInstallation(development, context.staging);
+            }
+        }
         if (!pkg->host) {
             layers.push_back(layer);
         }
     }
+    return results;
 }
 } // namespace lightroot

@@ -166,12 +166,15 @@ export PKG_CONFIG_LIBDIR="$LIGHTROOT_STAGING/usr/lib/pkgconfig:$LIGHTROOT_STAGIN
 json manifest(const Toolchain& tool, const json& record) {
     auto compiler = record.at("toolchain");
     compiler.erase("recipe");
+    compiler.erase("runtime_cache_hit");
     compiler["cross_prefix"] = "toolchain/" + tool.cross_prefix;
     compiler["sysroot"] = "toolchain/" + tool.sysroot;
     compiler["cflags"] = tool.cflags;
     auto packages = record.at("packages");
     for (auto& pkg : packages) {
         pkg.erase("recipe");
+        // How we obtained a package belongs in build.json, not in the portable kit.
+        pkg.erase("cache_hit");
         if (pkg.contains("patches")) {
             for (auto& patch : pkg.at("patches")) {
                 patch.erase("path");
