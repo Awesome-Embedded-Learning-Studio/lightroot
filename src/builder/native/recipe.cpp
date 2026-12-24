@@ -248,7 +248,7 @@ NativeProfile parseNative(const toml::table& doc, const fs::path& output,
     knownKeys(doc, "native");
     NativeProfile native;
     native.cache = doc.contains("cache") ? resolvedPath(doc, "cache", "native")
-                                          : output.parent_path() / ".lightroot-cache";
+                                         : output.parent_path() / ".lightroot-cache";
     native.package_cache = enabled(doc, "package_cache");
     native.export_sdk = enabled(doc, "export_sdk");
     native.sdk_archive = enabled(doc, "sdk_archive");

@@ -219,7 +219,7 @@ DirectoryExport exportDirectory(const Tree& tree, const fs::path& destination) {
         }
     }
     // Finish children before creating parent links or making directories read-only.
-    for (auto it = tree.rbegin(); it != tree.rend(); ++it) {
+    for (auto it = tree.rbegin(); it != tree.rend(); ++it) { // NOLINT(modernize-loop-convert)
         const auto& [guest, entry] = *it;
         if (S_ISCHR(entry.mode) || S_ISBLK(entry.mode)) {
             continue;

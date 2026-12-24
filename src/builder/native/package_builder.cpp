@@ -257,9 +257,10 @@ void runSteps(const Package& package, const BuildContext& context, const fs::pat
             fs::create_directory(temp);
         }
         if (package.cmake) {
-            auto installEnv = env;
-            installEnv["DESTDIR"] = temp.string();
-            Command({"cmake", "--install", build.string()}, std::move(installEnv), execution).run();
+            auto install_env = env;
+            install_env["DESTDIR"] = temp.string();
+            Command({"cmake", "--install", build.string()}, std::move(install_env), execution)
+                .run();
         } else {
             Command({"make", "DESTDIR=" + temp.string(), "install"}, env, execution).run();
         }
@@ -360,7 +361,7 @@ BuildResults buildNative(const NativeProfile& profile, const std::string& archit
         cache.emplace(profile, architecture);
     }
     BuildResults results;
-    const auto ensureCompiler = [&] {
+    const auto ensure_compiler = [&] {
         if (profile.toolchain && context.compiler.cross.empty()) {
             context.compiler = unpackToolchain(*profile.toolchain, fetcher, work / "sdk");
             context.cflags = profile.toolchain->cflags;
@@ -368,8 +369,8 @@ BuildResults buildNative(const NativeProfile& profile, const std::string& archit
     };
     if (profile.toolchain) {
         const auto runtime = work / "runtime";
-        const auto buildRuntime = [&] {
-            ensureCompiler();
+        const auto build_runtime = [&] {
+            ensure_compiler();
             installRuntime(*profile.toolchain, context.compiler, runtime);
             if (profile.toolchain->strip) {
                 stripInstallation(runtime, context.compiler.cross,
@@ -377,12 +378,12 @@ BuildResults buildNative(const NativeProfile& profile, const std::string& archit
             }
         };
         if (cache) {
-            results.runtime = cache->runtime(runtime, buildRuntime);
+            results.runtime = cache->runtime(runtime, build_runtime);
         } else {
-            buildRuntime();
+            build_runtime();
         }
         if (profile.export_sdk) {
-            ensureCompiler();
+            ensure_compiler();
         }
         layers.push_back(runtime);
     }
@@ -393,7 +394,7 @@ BuildResults buildNative(const NativeProfile& profile, const std::string& archit
         if (cache) {
             const auto result = cache->obtain(*pkg, results, layer, development, [&] {
                 if (!pkg->host) {
-                    ensureCompiler();
+                    ensure_compiler();
                 }
                 const auto view = dependencyView(context, *pkg, built);
                 (void)PackageBuilder(view, fetcher).build(*pkg);

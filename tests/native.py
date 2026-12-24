@@ -299,7 +299,8 @@ install = [['cp', 'asset', '{destdir}/asset'], ['cp', 'private', '{destdir}/test
         with tarfile.open(result / 'rootfs.tar') as tar:
             self.assertEqual(tar.extractfile('./asset').read(), b'unchanged')
 
-    @unittest.skipUnless(shutil.which('ninja'), 'Ninja not installed')
+    @unittest.skipUnless(shutil.which('ninja') and shutil.which('cmake'),
+                         'Ninja or CMake not installed')
     def test_cmake_host_then_cross_with_separate_build_trees(self):
         # No compiler needed: the cross project checks toolchain selection and consumes
         # a native tool installed from the same source, like Qt's uic/moc.

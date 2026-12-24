@@ -87,7 +87,7 @@ string environmentKey(const NativeProfile& profile, const string& arch) {
 // Literal recipe-relative arguments such as {recipe}/S10udevd are inputs in their
 // own right. Do not hash unrelated siblings or guess what a shell expansion means.
 void arguments(json& inputs, const Package& pkg, const Args& args, unsigned jobs) {
-    constexpr std::string_view prefix = "{recipe}/";
+    constexpr std::string_view PREFIX = "{recipe}/";
     for (const auto& arg : args) {
         if (arg.contains("{jobs}")) {
             inputs["jobs"] = jobs;
@@ -97,10 +97,10 @@ void arguments(json& inputs, const Package& pkg, const Args& args, unsigned jobs
             continue;
         }
         const std::string_view suffix = std::string_view(arg).substr(start);
-        if (!suffix.starts_with(prefix) || suffix.substr(prefix.size()).contains('{')) {
+        if (!suffix.starts_with(PREFIX) || suffix.substr(PREFIX.size()).contains('{')) {
             throw std::invalid_argument("Package cache requires a literal {recipe}/path: " + arg);
         }
-        const fs::path relative(suffix.substr(prefix.size()));
+        const fs::path relative(suffix.substr(PREFIX.size()));
         if (relative.empty() || relative.is_absolute() || relative == "." ||
             relative.lexically_normal() != relative || *relative.begin() == "..") {
             throw std::invalid_argument("Invalid cached recipe input: " + arg);
