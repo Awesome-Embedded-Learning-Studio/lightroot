@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+    start) klogd ;;
+    stop) start-stop-daemon -K -q -n klogd ;;
+    *) exit 1 ;;
+esac

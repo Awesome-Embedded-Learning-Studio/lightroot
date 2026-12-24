@@ -1,0 +1,7 @@
+[source]
+local = "src"
+
+[package]
+name = "glibc-locale"
+version = "2.42"
+install = ["python3", "-IB", "install.py", "{sysroot}", "{destdir}"]

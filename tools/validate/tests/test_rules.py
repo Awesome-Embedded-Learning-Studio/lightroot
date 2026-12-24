@@ -20,6 +20,15 @@ configure = ['cp', '{config}', '.config']
 build = ['make', '-j{jobs}', 'CC={cross}gcc']
 install = ['make', 'DESTDIR={destdir}', 'install']
 """
+APP = "[package]\nname = 'app'\nversion = '1'\n"
+SDK = """[toolchain]
+architecture = 'arm'
+cross_prefix = 'bin/arm-linux-'
+sysroot = 'sysroot'
+cflags = ['-mcpu=cortex-a7', '-mfloat-abi=hard']
+[runtime]
+strip = true
+"""
 BASE = "[assemble]\noutput = 'result'\nlayers = ['input']\n"
 
 
@@ -42,8 +51,10 @@ class Rules(unittest.TestCase):
             "guest_map",
             "environment",
             "argument",
+            "commands",
             "relative",
             "top_dir",
+            "filename",
             "url",
             "bool",
             "block_size",
@@ -95,6 +106,131 @@ class Rules(unittest.TestCase):
             self.assertTrue(any(fragment in error.message for error in errors))
         self.assertTrue(any(error.line == 3 for error in errors))
 
+    def test_single_file_sources_and_sdk_settings(self) -> None:
+        single = SOURCE.replace("directory = 'app'", "filename = 'firmware.bin'")
+        self.assertEqual(self.check(single + PACKAGE), [])
+        self.assertEqual(self.check(SOURCE + SDK), [])
+        for text, key in (
+            (single + SDK, "source.filename"),
+            (SOURCE + "filename = 'app'\n" + PACKAGE, "source"),
+            (SOURCE.split("directory")[0] + PACKAGE, "source"),
+            (SOURCE + SDK.replace("'-mfloat-abi=hard'", "4"), "toolchain.cflags[1]"),
+            (SOURCE + SDK.replace("strip = true", "strip = 1"), "runtime.strip"),
+            (BASE.replace("layers", "export_directory = 1\nlayers"), "assemble.export_directory"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual([i.key for i in self.check(text) if not i.warning], [key])
+        for name in ("", ".", "..", "/etc/file", "nested/file", "../file", "file/"):
+            with self.subTest(name=name):
+                problems = self.check(single.replace("firmware.bin", name) + PACKAGE)
+                self.assertEqual(problems[0].key, "source.filename")
+
+    def test_local_and_download_source_constraints(self) -> None:
+        local = "[source]\nlocal = 'vendor/app'\n"
+        self.assertEqual(self.check(local + PACKAGE), [])
+        self.assertEqual(self.check(local + SDK)[0].key, "source.local")
+        for name in ("", ".", "..", "/src", "a/../b", "src/"):
+            with self.subTest(name=name):
+                issues = self.check(local.replace("vendor/app", name) + PACKAGE)
+                self.assertEqual(issues[0].key, "source.local")
+        for field in [*SOURCE.splitlines()[1:], "filename = 'file'"]:
+            with self.subTest(field=field):
+                text = f"[source]\n{field}\nlocal = 'src'\n" + PACKAGE
+                self.assertEqual(self.check(text)[0].key, "source.local")
+        for recipe in (SDK, PACKAGE):
+            issues = self.check("[source]\ndirectory = 'app'\n" + recipe)
+            self.assertEqual([i.key for i in issues], ["source.bytes", "source.sha256"])
+
+    def test_cmake_commands_and_directory_placeholders(self) -> None:
+        recipe = SOURCE + APP + "cmake = true\n"
+        self.assertEqual(self.check(recipe), [])
+        staged = SOURCE + APP + "staging = true\ncmake = true\n"
+        self.assertEqual(self.check(staged + "runtime_files = ['usr/lib/*.so.*']"), [])
+        for invalid in (
+            recipe + "runtime_files=['bin/*']",
+            staged + "runtime_files=[]",
+            staged + "runtime_files=['../path']",
+        ):
+            self.assertIn("package.runtime_files", self.check(invalid)[0].key)
+        commands = (
+            "configure_args = ['-DROOT={srcdir}']\n"
+            "build = ['cmake', '--build', '{builddir}']\n"
+            "install = [['cmake', '--install', '{builddir}']]\n"
+        )
+        self.assertEqual(self.check(recipe + commands), [])
+        self.assertEqual(self.check(SOURCE + APP + "autotools=false\ncmake=true"), [])
+        for fields, key in (
+            ("cmake=1", "cmake"),
+            ("cmake=false", "install"),
+            ("autotools=true\ncmake=true", "cmake"),
+            ("cmake=true\nconfigure=['cmake']", "configure"),
+            ("cmake=true\nconfigure_args=['{buidldir}']", "configure_args[0]"),
+        ):
+            with self.subTest(fields=fields):
+                issues = self.check(SOURCE + APP + fields)
+                self.assertEqual([i.key for i in issues], [f"package.{key}"])
+
+    def test_command_shapes(self) -> None:
+        for step in ("prepare", "configure", "build", "install", "post_install"):
+            fields = {step: "COMMAND"}
+            fields.setdefault("install", "['copy']")
+            recipe = (
+                SOURCE
+                + APP
+                + "".join(f"{key} = {fields[key]}\n" for key in TABLES["package"] if key in fields)
+            )
+            for command in ("['run']", "[['run'], ['run', '{host}', '{staging}']]"):
+                with self.subTest(step=step, command=command):
+                    self.assertEqual(self.check(recipe.replace("COMMAND", command)), [])
+            for command in ("'run'", "[]", "[[]]", "['a', ['b']]", "[['a'], 2]", "[[['a']]]"):
+                with self.subTest(step=step, command=command):
+                    result = self.check(recipe.replace("COMMAND", command))
+                    self.assertTrue(
+                        any(i.key.startswith(f"package.{step}") and not i.warning for i in result)
+                    )
+
+    def test_package_options(self) -> None:
+        valid = (
+            SOURCE + APP + "staging=true\nautotools=true\nstrip=true\n"
+            "preserve_existing=true\nprepare=['autoreconf']\nconfigure_args=['--prefix=/usr']\n"
+        )
+        self.assertEqual(self.check(valid), [])
+        for fields, key in (
+            ("", "install"),
+            ("configure_args=[]\ninstall=['cp']", "configure_args"),
+            ("autotools=true\nconfigure=['./configure']", "configure"),
+            ("autotools=true\nconfigure_args=[['run']]", "configure_args[0]"),
+            ("host=true\nstaging=true\nautotools=true", "staging"),
+            ("host=true\nautotools=true\nstrip=true", "strip"),
+            ("install=[['run'],['{missing}']]", "install[1][0]"),
+            ("patches=['../fix.patch']\ninstall=['cp']", "patches[0]"),
+            ("patches=['/fix.patch']\ninstall=['cp']", "patches[0]"),
+        ):
+            with self.subTest(fields=fields):
+                issues = self.check(SOURCE + APP + fields)
+                self.assertEqual([i.key for i in issues if not i.warning], [f"package.{key}"])
+        for slot in ("triplet", "cross", "sysroot"):
+            with self.subTest(slot=slot):
+                recipe = SOURCE + APP + f"host=true\ninstall=[['cp', '{{{slot}}}']]"
+                self.assertIn(f"{{{slot}}}", self.check(recipe)[0].message)
+
+    def test_argument_availability_in_all_commands(self) -> None:
+        recipe = (
+            SOURCE + APP + "autotools = true\n"
+            "prepare = [['cp', '{config}']]\n"
+            "configure_args = ['--host={triplet}']\n"
+            "post_install = [['echo', '{host}'], ['{cross}strip', '{sysroot}', '{staging}']]\n"
+        )
+        (self.root / "app.toml").write_text(recipe, encoding="utf-8")
+        select = "[[native.packages]]\nrecipe = 'app.toml'\n"
+        issues = self.check(select + BASE)
+        self.assertEqual(len(issues), 4)
+        for slot in ("config", "triplet", "cross", "sysroot"):
+            self.assertTrue(any(f"{{{slot}}}" in issue.message for issue in issues))
+        (self.root / "sdk.toml").write_text(SOURCE + SDK, encoding="utf-8")
+        target = "[target]\narchitecture='arm'\n[native.toolchain]\nrecipe='sdk.toml'\n"
+        self.assertEqual(self.check(target + select + "config='app.conf'\n" + BASE), [])
+
     def test_device_ranges_and_permissions(self) -> None:
         tty = "path='/dev/tty', type='char', major=4, minor=0"
         for extra in (
@@ -116,6 +252,23 @@ class Rules(unittest.TestCase):
         self.assertIn("layer directory", str(self.check(BASE, files=True)[0]))
         (self.root / "input").mkdir()
         self.assertEqual(self.check(BASE, files=True), [])
+
+    def test_base_archive_excludes_output_tree(self) -> None:
+        profile = "[assemble]\noutput = 'result'\nbase_archive = "
+        (self.root / "alias").symlink_to("result", target_is_directory=True)
+        for value in (
+            "false",
+            "''",
+            "'result'",
+            "'result/rootfs.tar'",
+            "'alias/rootfs.tar'",
+            "'temp/../result/rootfs.tar'",
+            repr(str(self.root / "result/base.tar")),
+        ):
+            with self.subTest(value=value):
+                issues = self.check(profile + value)
+                self.assertEqual([issue.key for issue in issues], ["assemble.base_archive"])
+        self.assertEqual(self.check(profile + "'result-old/rootfs.tar'"), [])
 
     def test_unreadable_input_and_non_toml_types(self) -> None:
         self.profile.write_bytes(b"\xff\xff")

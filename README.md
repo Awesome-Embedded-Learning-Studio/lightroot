@@ -4,7 +4,29 @@
 
 lightroot 是一套可独立使用的轻量级通用工具集。我们正在设计新版 lightroot。除了构建和检查根文件系统（rootfs），我们还计划支持磁盘镜像的制作、检查和编辑。
 
-下面介绍的是计划中的用法，你可以在[开发清单](TODO.md)里查看各项功能的进度。
+## 原生构建 i.MX6ULL 根文件系统
+
+在 x86_64 Linux 上，从仓库根目录运行下面的命令。请先按[构建说明](config/imx6ull/README.md)安装开发依赖。第一次构建会下载并校验 Arm GNU 工具链、软件包源码和 SDMA 固件，不调用 Buildroot。
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j4
+build/lightroot config/imx6ull/arm.toml
+```
+
+默认配置不含 Qt。`out/imx6ull/rootfs/` 供 NFS 开发使用，制作镜像优先用保留目标属主和权限的 `out/imx6ull/rootfs.tar`。开发系统允许在 `ttymxc0` 串口上使用 root 免密登录，不适合直接部署到生产环境。
+
+需要图形界面时，按 [Qt Base 构建说明](config/imx6ull/README.md#qt-base)准备 Ninja 和 QEMU 用户态工具，改用 `build/lightroot config/imx6ull/qt.toml`。它独立构建 Qt 6.9.1 的 Core、Gui、Widgets 和 LinuxFB，输出到 `out/imx6ull-qt/`。已有内核和设备树时，可以[在 QEMU 中检查启动并截取按钮点击前后的画面](tools/imx6ull/README.md)。
+
+开发应用时，可以一次导出 SDK 和对应的根文件系统：
+
+```bash
+build/lightroot --sdk --output out/qt-release config/imx6ull/qt.toml
+```
+
+解压 `out/qt-release/sdk.tar.gz` 后，应用工程可以直接使用里面的 CMake 工具链文件，不需要安装 LightRoot。两份 i.MX6ULL 配置都开启了软件包缓存。只改应用时还可以直接在原归档上叠加新程序，见[独立编译与更新应用](config/imx6ull/README.md#独立编译与更新应用)。
+
+下面介绍的独立检查和委托构建仍属于[开发计划](TODO.md)。
 
 ## 检查现成的 rootfs
 

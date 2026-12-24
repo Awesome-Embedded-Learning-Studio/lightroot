@@ -26,7 +26,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libspdlog-dev libarchive-dev libcurl4-openssl-dev libelf-dev libssl-dev pkg-config
+          sudo apt-get install -y cmake ninja-build libspdlog-dev libarchive-dev \
+              libcurl4-openssl-dev libelf-dev libssl-dev pkg-config
       - name: Configure
         run: cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
       - name: Build
@@ -49,4 +50,5 @@ jobs:
         with:
           configure-command: cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           build-command: cmake --build build -j
-          exclude-dirs: experiments
+          # packages/ holds target-side example sources built by the SDK, not LightRoot itself.
+          exclude-dirs: experiments packages

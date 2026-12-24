@@ -1,0 +1,17 @@
+[source]
+url = "https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-33.tar.xz"
+bytes = 514428
+sha256 = "dc768b3155172091f56dc69430b5481f2d76ecd9ccb54ead8c2540dbcf5ea9bc"
+directory = "kmod-33"
+
+[package]
+name = "kmod"
+version = "33"
+staging = true
+autotools = true
+strip = true
+# eudev uses libkmod. BusyBox provides the module commands.
+configure_args = [
+    "--enable-shared", "--disable-static", "--disable-tools", "--disable-manpages",
+    "--without-zlib", "--without-zstd", "--without-xz", "--without-openssl",
+]

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Never credit a seed from a potentially shared root filesystem.
+case "$1" in
+    start|stop) seedrng -n ;;
+    *) exit 1 ;;
+esac

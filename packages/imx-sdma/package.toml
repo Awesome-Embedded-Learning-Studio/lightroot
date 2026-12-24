@@ -1,0 +1,10 @@
+[source]
+url = "https://raw.githubusercontent.com/armbian/firmware/5247311a224ccff7572ae4cf034759a2e8175d87/imx/sdma/sdma-imx6q.bin"
+bytes = 1838
+sha256 = "fb21ae75632b7bc1f8e8ece7decb0ff995194cdd8a53230d028ebbef25e7e032"
+filename = "sdma-imx6q.bin"
+
+[package]
+name = "imx-sdma"
+version = "5247311a224c"
+install = ["install", "-Dm0644", "sdma-imx6q.bin", "{destdir}/lib/firmware/imx/sdma/sdma-imx6q.bin"]

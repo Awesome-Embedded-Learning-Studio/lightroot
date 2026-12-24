@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <sys/stat.h>
 #include <vector>
 
@@ -47,9 +49,13 @@ struct Device {
  */
 struct Assembly {
     std::vector<std::filesystem::path> layers, directories;
+    /// These layers supply missing leaves without replacing existing programs or links.
+    std::set<std::filesystem::path> preserve_existing_layers;
     std::map<std::filesystem::path, std::filesystem::path> files, links;
     std::vector<Device> devices;
     std::vector<Permissions> permissions;
+    /// Optional plain tar from an earlier assembly, below all other layers.
+    std::filesystem::path base_archive;
 };
 
 /**
@@ -69,13 +75,22 @@ struct Entry {
 using Tree = std::map<std::filesystem::path, Entry>;
 
 /**
+ * @brief Import a plain archive produced by writeArchive into a guest tree.
+ * Only regular file bytes are stored in the empty, private work directory.
+ * Keep that directory alive for as long as the tree's sources are needed.
+ */
+[[nodiscard]] Tree importArchive(const std::filesystem::path& archive,
+                                 const std::filesystem::path& work);
+
+/**
  * @brief Merge trusted input trees into a tree ordered by guest path.
  * @param[in] spec The assembly description to materialize.
+ * @param[in] work Empty private directory required only for a base archive.
  * @return The assembled tree of entries.
  *
  * Does not follow target symlinks and does not create device nodes.
  */
-[[nodiscard]] Tree assemble(const Assembly& spec);
+[[nodiscard]] Tree assemble(const Assembly& spec, const std::filesystem::path& work = {});
 
 /**
  * @brief Write the tree as a new, plain tar archive.
@@ -85,5 +100,19 @@ using Tree = std::map<std::filesystem::path, Entry>;
  * Neither the inputs nor their owners are changed.
  */
 void writeArchive(const Tree& tree, const std::filesystem::path& destination);
+
+struct DirectoryExport {
+    bool ownership_preserved = false;
+    std::size_t skipped_devices = 0;
+    std::size_t stripped_setid = 0;
+};
+
+/**
+ * @brief Export an assembled tree to a new directory in a private workspace.
+ * Device nodes and setuid/setgid bits stay in the archive only. Only root can
+ * restore guest ownership. Guest symlinks are copied verbatim, never traversed.
+ */
+[[nodiscard]] DirectoryExport exportDirectory(const Tree& tree,
+                                              const std::filesystem::path& destination);
 
 } // namespace lightroot::rootfs

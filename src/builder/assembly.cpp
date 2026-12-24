@@ -4,6 +4,7 @@
 #include "base/fileio/file.hpp"
 #include "base/logging/log.hpp"
 #include "builder/native/package_builder.hpp"
+#include "builder/native/sdk.hpp"
 #include "rootfs/validate.hpp"
 
 #include <cstdio>
@@ -63,6 +64,11 @@ void checkLocations(const AssemblyProfile& profile) {
     if (fs::exists(fs::symlink_status(profile.output))) {
         throw std::runtime_error("Refusing to replace existing output: " + profile.output.string());
     }
+    const auto& base = profile.inputs.base_archive;
+    if (!base.empty() &&
+        (!fs::is_regular_file(fs::symlink_status(base)) || within(base, profile.output))) {
+        throw std::invalid_argument("Missing or overlapping base archive: " + base.string());
+    }
     // An output must never become part of an input, even through a parent symlink.
     for (const auto& layer : profile.inputs.layers) {
         if (!fs::is_directory(fs::symlink_status(layer)) || within(profile.output, layer) ||
@@ -73,6 +79,16 @@ void checkLocations(const AssemblyProfile& profile) {
     if (profile.native && within(profile.native->cache, profile.output)) {
         throw std::invalid_argument("native.cache must be outside the output directory");
     }
+    if (profile.native) {
+        for (const auto& pkg : profile.native->packages) {
+            const auto& local = pkg.source.local;
+            if (!local.empty() &&
+                (within(profile.output, local) || within(profile.native->cache, local))) {
+                throw std::invalid_argument("Output or cache inside local package: " +
+                                            local.string());
+            }
+        }
+    }
 }
 
 void recordInputs(json& record, const AssemblyProfile& profile) {
@@ -81,9 +97,30 @@ void recordInputs(json& record, const AssemblyProfile& profile) {
         for (const auto& pkg : profile.native->packages) {
             json entry{{"name", pkg.name},
                        {"version", pkg.version},
-                       {"source_sha256", pkg.source.download.digest},
+                       {"host", pkg.host},
+                       {"staging", pkg.staging},
+                       {"preserve_existing", pkg.preserve_existing},
                        {"recipe", pkg.input.recipe},
                        {"recipe_sha256", sha256(pkg.input.recipe)}};
+            if (pkg.source.local.empty()) {
+                entry["source_sha256"] = pkg.source.download.digest;
+            } else {
+                auto& files = entry["local_files"] = json::object();
+                for (const auto& file : fs::recursive_directory_iterator(pkg.source.local)) {
+                    const auto status = file.symlink_status();
+                    if (fs::is_regular_file(status)) {
+                        files[file.path().lexically_relative(pkg.source.local).string()] =
+                            sha256(file.path());
+                    } else if (!fs::is_directory(status)) {
+                        throw std::invalid_argument("Invalid local source entry: " +
+                                                    file.path().string());
+                    }
+                }
+            }
+            auto& patches = entry["patches"] = json::array();
+            for (const auto& patch : pkg.patches) {
+                patches.push_back({{"path", patch}, {"sha256", sha256(patch)}});
+            }
             if (!pkg.input.config.empty()) {
                 entry["config_sha256"] = sha256(pkg.input.config);
             }
@@ -112,14 +149,34 @@ void assembleInto(const AssemblyProfile& profile, const fs::path& output, const 
                 {"layers", inputs.layers}};
     recordInputs(record, profile);
     if (profile.native) {
-        buildNative(*profile.native, arch, work, inputs.layers);
+        const auto results = buildNative(*profile.native, arch, work, inputs.layers);
+        if (profile.native->package_cache) {
+            for (auto& entry : record.at("packages")) {
+                const auto& result = results.packages.at(entry.at("name").get<std::string>());
+                entry["cache_hit"] = result.hit;
+                entry["cache_key"] = result.key;
+            }
+            if (profile.native->toolchain) {
+                record["toolchain"]["runtime_cache_hit"] = results.runtime.hit;
+                record["toolchain"]["runtime_cache_key"] = results.runtime.key;
+            }
+        }
+        for (const auto& pkg : profile.native->packages) {
+            if (pkg.preserve_existing) {
+                inputs.preserve_existing_layers.insert(work / "packages" / pkg.name);
+            }
+        }
     }
     if (profile.overlay) {
         const auto directory = work / "overlay";
         profile.overlay->run(directory, work, arch);
         inputs.layers.push_back(directory);
     }
-    const auto tree = rootfs::assemble(inputs);
+    if (!inputs.base_archive.empty()) {
+        fs::create_directory(work / "base");
+        record["base_archive"] = artifact(inputs.base_archive);
+    }
+    const auto tree = rootfs::assemble(inputs, work / "base");
     const auto archive = output / "rootfs.tar";
     log("assemble", "Writing " + std::to_string(tree.size()) + " entries to rootfs.tar");
     rootfs::writeArchive(tree, archive);
@@ -143,7 +200,23 @@ void assembleInto(const AssemblyProfile& profile, const fs::path& output, const 
         image::createExt2(archive, image_path, *profile.ext2, postprocess);
         artifacts["rootfs.ext2"] = artifact(image_path);
     }
+    if (profile.export_directory) {
+        const auto info = rootfs::exportDirectory(tree, output / "rootfs");
+        artifacts["rootfs"] = {{"type", "directory"},
+                               {"entries", tree.size() - info.skipped_devices},
+                               {"ownership_preserved", info.ownership_preserved},
+                               {"skipped_devices", info.skipped_devices},
+                               {"stripped_setid", info.stripped_setid}};
+    }
     record["entries"] = tree.size();
+    if (profile.native && profile.native->export_sdk) {
+        log("sdk", "Exporting the cross-development kit");
+        exportSdk(*profile.native, work, output, record);
+        artifacts["sdk/sdk.json"] = artifact(output / "sdk/sdk.json");
+        if (profile.native->sdk_archive) {
+            artifacts["sdk.tar.gz"] = artifact(output / "sdk.tar.gz");
+        }
+    }
     record["artifacts"] = std::move(artifacts);
     writeFile(output / "build.json", record.dump(2) + "\n");
 }

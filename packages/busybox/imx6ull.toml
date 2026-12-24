@@ -1,0 +1,43 @@
+[source]
+url = "https://busybox.net/downloads/busybox-1.37.0.tar.bz2"
+bytes = 2565764
+sha256 = "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4"
+directory = "busybox-1.37.0"
+
+[package]
+name = "busybox"
+version = "1.37.0"
+strip = true
+preserve_existing = true
+
+# BusyBox and its patches: GPL-2.0-only. Keep the original patch headers.
+# https://github.com/buildroot/buildroot/tree/52ee2f5644da5389634b2465f1dc31deb5a4807c/package/busybox
+patches = [
+    "1.37.0/0001-networking-libiproute-use-linux-if_packet.h-instead-.patch",
+    "1.37.0/0002-Makefile.flags-strip-non-l-arguments-returned-by-pkg.patch",
+    "1.37.0/0003-libbb-sockaddr2str-ensure-only-printable-characters-.patch",
+    "1.37.0/0004-nslookup-sanitize-all-printed-strings-with-printable.patch",
+    "1.37.0/0005-seedrng-fix-getrandom-detection-for-non-glibc-libc.patch",
+    "1.37.0/0006-menuconfig-GCC-failing-saying-ncurses-is-not-found.patch",
+    "1.37.0/0007-tc-Fix-compilation-with-Linux-v6.8-rc1.patch",
+    "1.37.0/0008-awk.c-fix-CVE-2023-42366-bug-15874.patch",
+    "1.37.0/0009-hwclock-Check-for-SYS_settimeofday-before-calling-sy.patch",
+    "1.37.0/0010-libbb-sha-add-missing-sha-NI-guard.patch",
+    "1.37.0/0011-syslogd-fix-wrong-OPT_locallog-flag-detection.patch",
+    "1.37.0/0012-archival-libarchive-sanitize-filenames-on-output.patch",
+    "1.37.0/0013-testsuite-tar-tests-fix-test-after-cve-2025-46394.patch",
+    "1.37.0/0014-wget-dont-allow-control-characters-or-spaces-in-the-URL.patch",
+]
+configure = [
+    ["cp", "{config}", ".config"],
+    ["make", "-s", "ARCH=arm", "CROSS_COMPILE={cross}", "oldconfig"],
+]
+build = [
+    "make", "-s", "-j{jobs}", "ARCH=arm", "CROSS_COMPILE={cross}", "SKIP_STRIP=y",
+    "CONFIG_EXTRA_CFLAGS=-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard", "busybox",
+]
+install = [
+    "make", "-s", "-j{jobs}", "ARCH=arm", "CROSS_COMPILE={cross}", "SKIP_STRIP=y",
+    "CONFIG_EXTRA_CFLAGS=-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard",
+    "CONFIG_PREFIX={destdir}", "install-noclobber",
+]

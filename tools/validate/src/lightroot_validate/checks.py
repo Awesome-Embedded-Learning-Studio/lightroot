@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .schema import Document, Table
+from .schema import TOOLCHAIN_SLOTS, Document, Table
 
 
 def _overlap(doc: Document, root: Path, output: Path, cache: str | None, key: str) -> None:
@@ -67,13 +67,20 @@ def _assembly(doc: Document, root: Path) -> None:
     hooks = doc.data.get("hooks", {})
     native = doc.data.get("native", {})
     output = root / spec["output"]
-    if not (spec.get("layers") or spec.get("files") or native or "overlay" in hooks):
-        doc.report("assemble", "expected layers, files, a native build or an overlay hook")
+    if "base_archive" in spec:
+        if (root / spec["base_archive"]).resolve().is_relative_to(output.resolve()):
+            doc.report("assemble.base_archive", "base archive must be outside the output directory")
+    elif not (spec.get("layers") or spec.get("files") or native or "overlay" in hooks):
+        doc.report("assemble", "expected base_archive, layers, files, a native build or an overlay")
     if (spec.get("programs") or spec.get("static_programs")) and "target" not in doc.data:
         doc.report("target.architecture", "required for ELF program checks")
     if "native" in doc.data:
         if not native.get("packages") and not native.get("toolchain"):
             doc.report("native", "expected packages or a toolchain")
+        if native.get("export_sdk") and "toolchain" not in native:
+            doc.report("native.export_sdk", "requires [native.toolchain]")
+        if native.get("sdk_archive") and not native.get("export_sdk"):
+            doc.report("native.sdk_archive", "requires native.export_sdk=true")
         _overlap(doc, root, output, native.get("cache"), "native.cache")
     for layer in spec.get("layers", []):
         directory = (root / layer).resolve()
@@ -105,14 +112,54 @@ def _assembly(doc: Document, root: Path) -> None:
             doc.report("ext2.size_mib", "image exceeds the 32-bit block count")
 
 
+def _source(doc: Document) -> None:
+    source = doc.data["source"]
+    if "local" in source:
+        if doc.kind != "package_recipe":
+            doc.report("source.local", "only package recipes support local sources")
+        if len(source) != 1:
+            doc.report("source.local", "cannot be combined with other source fields")
+        return
+    for name in ("bytes", "sha256"):
+        if name not in source:
+            doc.report(f"source.{name}", "missing required field for a non-local source")
+    if ("directory" in source) == ("filename" in source):
+        doc.report("source", "specify exactly one of directory and filename")
+    if doc.kind != "package_recipe" and "filename" in source:
+        doc.report("source.filename", "only package recipes support single-file sources")
+
+
+def _package(doc: Document) -> None:
+    package = doc.data["package"]
+    if "runtime_files" in package and (not package["runtime_files"] or not package.get("staging")):
+        doc.report("package.runtime_files", "expected staging=true and a nonempty selection")
+    if package["name"] in package.get("depends", []):
+        doc.report("package.depends", "dependency cycle: package depends on itself")
+    if package.get("autotools") and package.get("cmake"):
+        doc.report("package.cmake", "autotools and cmake are mutually exclusive")
+    if package.get("autotools") or package.get("cmake"):
+        if "configure" in package:
+            doc.report("package.configure", "use configure_args instead with Autotools or CMake")
+    else:
+        if "configure_args" in package:
+            doc.report("package.configure_args", "requires autotools=true or cmake=true")
+        if "install" not in package:
+            doc.report("package.install", "missing required field for a custom build")
+    if package.get("host"):
+        for name in ("staging", "strip"):
+            if package.get(name):
+                doc.report(f"package.{name}", "cannot be enabled for a host package")
+        for slot, key in doc.placeholders.items():
+            if slot in TOOLCHAIN_SLOTS:
+                doc.report(key, f"host packages cannot use {{{slot}}}")
+
+
 def check_values(doc: Document, root: Path) -> None:
     if doc.kind == "apt_profile":
         _distribution(doc, root)
     elif doc.kind == "assembly_profile":
         _assembly(doc, root)
-    elif doc.kind == "package_recipe":
-        package = doc.data["package"]
-        if not package["install"]:
-            doc.report("package.install", "expected a non-empty command")
-        if package["name"] in package.get("depends", []):
-            doc.report("package.depends", "dependency cycle: package depends on itself")
+    else:
+        _source(doc)
+        if doc.kind == "package_recipe":
+            _package(doc)

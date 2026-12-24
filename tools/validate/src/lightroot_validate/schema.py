@@ -35,7 +35,17 @@ PATTERNS = {
     "package_name": r"(?!\.)[a-zA-Z0-9_.+\-]+",
     "sha256": r"[0-9a-f]{64}",
 }
-SLOTS = {"config", "destdir", "jobs", "recipe", "cross", "sysroot"}
+TOOLCHAIN_SLOTS = {"cross", "sysroot", "triplet"}
+SLOTS = TOOLCHAIN_SLOTS | {
+    "config",
+    "destdir",
+    "jobs",
+    "recipe",
+    "host",
+    "staging",
+    "srcdir",
+    "builddir",
+}
 RESERVED = {"HOME", "TMPDIR", "LC_ALL", "PATH", "LIGHTROOT_ARCH"}
 
 
@@ -61,6 +71,8 @@ class Document:
     data: Table
     lines: dict[str, int]
     issues: list[Diagnostic] = field(default_factory=list)
+    # Record the first use so both standalone and selected recipes can check availability.
+    placeholders: dict[str, str] = field(default_factory=dict)
 
     def report(self, key: str, message: str, *, warning: bool = False) -> None:
         parent = key
@@ -98,29 +110,35 @@ def _scalar(kind: str, value: object) -> str | None:
                 return "expected an HTTPS URL"
         except ValueError:
             return "invalid source URL"
-    if kind in ("guest", "relative", "top_dir"):
+    if kind in ("guest", "relative", "top_dir", "filename"):
         path = PurePosixPath(value)
         if str(path) != value or ".." in path.parts or value.startswith("//"):
             return "use a normalized path without '.' or '..' components"
         if kind == "guest":
             if not path.is_absolute() or len(value.encode()) > 4096:
                 return "expected an absolute guest path of at most 4096 bytes"
-        elif path.is_absolute() or not path.parts or (kind == "top_dir" and len(path.parts) != 1):
-            return (
-                "expected a top-level directory name"
-                if kind == "top_dir"
-                else "expected a relative SDK path"
-            )
-    if kind == "argument":
-        for slot in value.split("{")[1:]:
-            name, end, _ = slot.partition("}")
-            if not end or name not in SLOTS:
-                return f"unknown or incomplete placeholder {{{name}}}"
+        elif path.is_absolute() or not path.parts:
+            return "expected a relative path"
+        elif kind == "top_dir" and len(path.parts) != 1:
+            return "expected a top-level directory name"
+        elif kind == "filename" and len(path.parts) != 1:
+            return "expected a single filename"
     return None
 
 
 def _check_value(doc: Document, key: str, kind: str, value: object) -> None:
-    if kind.endswith("[]"):
+    if kind == "commands":
+        if not isinstance(value, list) or not value:
+            doc.report(key, "expected a non-empty command or list of commands")
+        elif isinstance(value[0], list):
+            for index, command in enumerate(value):
+                if not isinstance(command, list) or not command:
+                    doc.report(f"{key}[{index}]", "expected a non-empty command")
+                else:
+                    _check_value(doc, f"{key}[{index}]", "argument[]", command)
+        else:
+            _check_value(doc, key, "argument[]", value)
+    elif kind.endswith("[]"):
         if not isinstance(value, list):
             doc.report(key, "expected an array")
             return
@@ -142,6 +160,13 @@ def _check_value(doc: Document, key: str, kind: str, value: object) -> None:
                 _check_value(doc, item_key, "text", item)
     elif error := _scalar(kind, value):
         doc.report(key, error)
+    elif kind == "argument" and isinstance(value, str):
+        for slot in value.split("{")[1:]:
+            name, end, _ = slot.partition("}")
+            if not end or name not in SLOTS:
+                doc.report(key, f"unknown or incomplete placeholder {{{name}}}")
+            else:
+                doc.placeholders.setdefault(name, key)
 
 
 def _check_table(doc: Document, key: str, kind: str, values: Table) -> None:

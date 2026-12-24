@@ -1,0 +1,11 @@
+[source]
+url = "https://ftp.gnu.org/gnu/gperf/gperf-3.3.tar.gz"
+bytes = 1831294
+sha256 = "fd87e0aba7e43ae054837afd6cd4db03a3f2693deb3619085e6ed9d8d9604ad8"
+directory = "gperf-3.3"
+
+[package]
+name = "host-gperf"
+version = "3.3"
+host = true
+autotools = true

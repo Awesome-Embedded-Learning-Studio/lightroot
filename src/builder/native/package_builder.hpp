@@ -16,8 +16,9 @@ namespace lightroot {
  * architecture and the job count.
  */
 struct BuildContext {
-    std::filesystem::path work, layers;
+    std::filesystem::path work, layers, host, staging, dependencies;
     CompilerPaths compiler;
+    Args cflags;
     std::string architecture;
     unsigned jobs;
 };
@@ -48,6 +49,17 @@ private:
     const SourceFetcher& fetcher_;
 };
 
+/// Cache provenance indexed by the package instance name.
+struct PackageResult {
+    std::string key;
+    bool hit = false;
+};
+
+struct BuildResults {
+    std::map<std::string, PackageResult> packages;
+    PackageResult runtime;
+};
+
 /**
  * @brief Appends SDK and package layers in dependency order, leaving the
  * static layers untouched.
@@ -55,8 +67,11 @@ private:
  * @param [in] architecture The target architecture.
  * @param [in] work The private work directory of this build.
  * @param [in,out] layers The layer list to extend.
+ * @return Package cache decisions, empty when caching is disabled.
  */
-void buildNative(const NativeProfile& profile, const std::string& architecture,
-                 const std::filesystem::path& work, std::vector<std::filesystem::path>& layers);
+[[nodiscard]] BuildResults buildNative(const NativeProfile& profile,
+                                       const std::string& architecture,
+                                       const std::filesystem::path& work,
+                                       std::vector<std::filesystem::path>& layers);
 
 } // namespace lightroot

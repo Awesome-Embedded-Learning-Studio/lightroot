@@ -1,0 +1,21 @@
+[source]
+url = "https://www.alsa-project.org/files/pub/lib/alsa-lib-1.2.15.3.tar.bz2"
+bytes = 1126411
+sha256 = "7b079d614d582cade7ab8db2364e65271d0877a37df8757ac4ac0c8970be861e"
+directory = "alsa-lib-1.2.15.3"
+
+[package]
+name = "alsa-lib"
+version = "1.2.15.3"
+staging = true
+autotools = true
+strip = true
+# Buildroot 2026.02 modifies configure.ac to probe for fork().
+patches = ["0001-Don-t-use-fork-on-noMMU-platforms.patch"]
+prepare = [["autoreconf", "-fi"]]
+configure_args = [
+    # Keep libtool's install-time relink of libatopology out of the host /usr/lib.
+    "--with-sysroot={staging}",
+    "--with-alsa-devdir=/dev/snd", "--with-pcm-plugins=all", "--with-ctl-plugins=all",
+    "--disable-static", "--disable-python",
+]

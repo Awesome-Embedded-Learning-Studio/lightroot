@@ -1,0 +1,24 @@
+[source]
+url = "https://download.qt.io/archive/qt/6.9/6.9.1/submodules/qtbase-everywhere-src-6.9.1.tar.xz"
+bytes = 49755912
+sha256 = "40caedbf83cc9a1959610830563565889878bc95f115868bbf545d1914acf28e"
+directory = "qtbase-everywhere-src-6.9.1"
+
+[package]
+name = "host-qt6base"
+version = "6.9.1"
+host = true
+cmake = true
+# The UI compiler, resource compiler and moc run on the build machine.
+configure_args = [
+    "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG", "-DQT_BUILD_EXAMPLES=OFF", "-DQT_BUILD_TESTS=OFF",
+    "-DFEATURE_gui=OFF", "-DFEATURE_network=OFF", "-DFEATURE_sql=OFF", "-DFEATURE_xml=ON",
+    "-DFEATURE_dbus=OFF", "-DFEATURE_glib=OFF", "-DFEATURE_icu=OFF", "-DFEATURE_concurrent=OFF",
+    "-DFEATURE_testlib=OFF", "-DFEATURE_zstd=OFF", "-DFEATURE_system_doubleconversion=OFF",
+    "-DFEATURE_system_libb2=OFF", "-DFEATURE_system_zlib=OFF", "-DFEATURE_system_pcre2=OFF",
+]
+post_install = [
+    ["test", "-x", "{destdir}/libexec/moc"],
+    ["test", "-x", "{destdir}/libexec/rcc"],
+    ["test", "-x", "{destdir}/libexec/uic"],
+]

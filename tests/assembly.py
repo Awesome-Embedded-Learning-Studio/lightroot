@@ -1,6 +1,7 @@
 """Run with python3 tests/assembly.py /absolute/path/to/lightroot [--ext2]."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -106,8 +107,222 @@ class Assembly(AssemblyCase):
 
     def test_files_only(self):
         self.assemble('files = { "/etc/foo" = "localfile" }')
+        self.assertFalse(os.path.lexists(self.result / "rootfs"))
         with tarfile.open(self.result / "rootfs.tar", "r:") as tar:
             self.assertEqual(tar.extractfile("./etc/foo").read(), b"local content\n")
+
+    def test_update_base_archive(self):
+        self.write("system/usr/bin/app", b"old", 0o755)
+        self.write("system/usr/bin/helper", b"keep" * 20000, 0o755)
+        self.write("system/etc/empty", b"")
+        self.invoke('''
+            output = "original"
+            layers = ["system"]
+            links = { "/init" = "/usr/bin/app", "/usr/bin/alias" = "../bin/helper" }
+            devices = [
+                { path="/dev/console", type="char", major=5, minor=1, gid=5, mode=0o620 },
+                { path="/dev/sda", type="block", major=8, minor=0, gid=6, mode=0o660 },
+            ]
+            permissions = [
+                { path="/usr/bin", uid=123, gid=456, mode=0o2750 },
+                { path="/usr/bin/helper", uid=234, gid=567, mode=0o4755 },
+                { path="/usr/bin/alias", uid=345, gid=678 },
+            ]
+        ''')
+        original = self.cwd / "original/rootfs.tar"
+        before = original.read_bytes()
+        # Re-assembly without other inputs must preserve even the archive metadata.
+        self.invoke('output = "copy"\nbase_archive = "original/rootfs.tar"')
+        self.assertEqual((self.cwd / "copy/rootfs.tar").read_bytes(), before)
+        self.write("app/usr/bin/app", b"new", 0o750)
+        self.write("app/usr/bin/new", b"added", 0o755)
+        self.assemble('''
+            base_archive = "original/rootfs.tar"
+            layers = ["app"]
+            required = ["/init", "/usr/bin/alias", "/usr/bin/new"]
+            permissions = [{ path="/etc", mode=0o711 }]
+        ''')
+        self.assertEqual(original.read_bytes(), before)
+        with tarfile.open(self.result / "rootfs.tar") as tar:
+            self.assertEqual(tar.extractfile("./usr/bin/app").read(), b"new")
+            self.assertEqual(tar.getmember("./usr/bin/app").mode, 0o750)
+            self.assertEqual(tar.extractfile("./usr/bin/new").read(), b"added")
+            self.assertEqual(tar.extractfile("./usr/bin/helper").read(), b"keep" * 20000)
+            self.assertEqual(tar.getmember("./etc").mode, 0o711)
+            self.assertEqual(tar.getmember("./init").linkname, "/usr/bin/app")
+            alias = tar.getmember("./usr/bin/alias")
+            self.assertEqual((alias.linkname, alias.uid, alias.gid), ("../bin/helper", 345, 678))
+            for path, expected in (("./usr/bin", (123, 456, 0o2750)),
+                                   ("./usr/bin/helper", (234, 567, 0o4755))):
+                member = tar.getmember(path)
+                self.assertEqual((member.uid, member.gid, member.mode), expected)
+            for path, expected in (("./dev/console", (tarfile.CHRTYPE, 5, 1, 5, 0o620)),
+                                   ("./dev/sda", (tarfile.BLKTYPE, 8, 0, 6, 0o660))):
+                dev = tar.getmember(path)
+                self.assertEqual((dev.type, dev.devmajor, dev.devminor, dev.gid, dev.mode), expected)
+
+    def test_reject_unsafe_base_archive(self):
+        outside = self.write("outside/sentinel", b"untouched")
+        profile = 'output="result"\nbase_archive="base.tar"\nexport_directory=true'
+
+        def member(name, kind=tarfile.REGTYPE, target=""):
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            info.linkname = target
+            return info
+
+        def fixture(*entries):
+            with tarfile.open(self.cwd / "base.tar", "w:") as tar:
+                tar.addfile(member(".", tarfile.DIRTYPE))
+                for entry in entries:
+                    tar.addfile(entry)
+
+        link = member("./link", tarfile.SYMTYPE, str(outside.parent))
+        child = member("./link/sentinel")
+        for entries in (
+            [member(str(outside))], [member("../outside/sentinel")], [member("./a/../b")],
+            [member("./a"), member("a")], [member("./a"), member("./a", tarfile.DIRTYPE)],
+            [member("./a", tarfile.LNKTYPE, "outside")], [member("./pipe", tarfile.FIFOTYPE)],
+            [link, child], [child, link], [member("./link"), child], [child],
+        ):
+            with self.subTest(entries=entries):
+                fixture(*entries)
+                self.reject(profile)
+                self.assertEqual(outside.read_bytes(), b"untouched")
+
+        fixture(link)
+        self.write("app/link/sentinel", b"must not escape")
+        self.reject(profile + '\nlayers=["app"]')
+        self.assertEqual(outside.read_bytes(), b"untouched")
+
+    def test_reject_damaged_base_archive(self):
+        self.write("base/file", b"x" * 1024)
+        self.invoke('output="original"\nlayers=["base"]')
+        original = self.cwd / "original/rootfs.tar"
+        data = original.read_bytes()
+        with tarfile.open(original) as tar:
+            info = tar.getmember("./file")
+            end = info.offset_data + info.size
+        for name, broken in (("checksum", b"!" + data[1:]), ("partial file", data[:end-512]),
+                             ("missing trailer", data[:end]), ("extra tar", data + data)):
+            with self.subTest(name=name):
+                self.write("broken.tar", broken)
+                self.reject('output="result"\nbase_archive="broken.tar"')
+        (self.cwd / "alias.tar").symlink_to(original)
+        self.reject('output="result"\nbase_archive="alias.tar"')
+
+    def test_export_directory(self):
+        outside = self.write("outside", b"untouched", 0o640)
+        before = outside.stat()
+        self.write("base/bin/busybox", b"tool" * 20000)
+        self.write("base/empty", b"")
+        (self.cwd / "base/external").symlink_to(outside)
+        self.assemble('''
+            export_directory = true
+            layers = ["base"]
+            directories = ["/tmp"]
+            files = { "/etc/foo" = "localfile" }
+            links = { "/bin/sh" = "busybox", "/init" = "/bin/sh" }
+            required = ["/init"]
+            devices = [{ path="/dev/console", type="char", major=5, minor=1 }]
+            permissions = [
+                { path="/bin/busybox", mode=0o6755, uid=123, gid=456 },
+                { path="/external", uid=123, gid=456 },
+                { path="/tmp", mode=0o1777 },
+                { path="/bin", mode=0o555 },
+            ]
+        ''')
+        root = self.result / "rootfs"
+        self.assertEqual((root / "bin/busybox").read_bytes(), b"tool" * 20000)
+        self.assertEqual((root / "empty").read_bytes(), b"")
+        self.assertEqual((root / "etc/foo").read_bytes(), b"local content\n")
+        self.assertEqual(os.readlink(root / "bin/sh"), "busybox")
+        self.assertEqual(os.readlink(root / "init"), "/bin/sh")
+        self.assertEqual(os.readlink(root / "external"), str(outside))
+        self.assertEqual(outside.stat(), before)
+        self.assertFalse(os.path.lexists(root / "dev/console"))
+        self.assertEqual((root / "tmp").stat().st_mode & 0o7777, 0o1777)
+        self.assertEqual((root / "bin").stat().st_mode & 0o7777, 0o555)
+        tool = (root / "bin/busybox").stat()
+        self.assertEqual(tool.st_mode & 0o7777, 0o755)
+        for info in (tool, (root / "external").lstat()):
+            if os.geteuid() == 0:
+                self.assertEqual((info.st_uid, info.st_gid), (123, 456))
+            else:
+                self.assertEqual(info.st_uid, os.geteuid())
+        with tarfile.open(self.result / "rootfs.tar") as tar:
+            self.assertTrue(tar.getmember("./dev/console").ischr())
+            self.assertEqual(tar.getmember("./bin/busybox").mode, 0o6755)
+        record = json.loads((self.result / "build.json").read_bytes())
+        export = record["artifacts"]["rootfs"]
+        self.assertEqual(export["entries"], record["entries"] - 1)
+        self.assertEqual(export["skipped_devices"], 1)
+        self.assertEqual(export["stripped_setid"], 1)
+        self.assertIs(export["ownership_preserved"], os.geteuid() == 0)
+
+    def test_export_requires_successful_verification(self):
+        self.reject('''
+            output = "result"
+            export_directory = true
+            files = { "/etc/foo" = "localfile" }
+            required = ["/missing"]
+        ''')
+
+    def test_package_preserves_existing_leaves_only(self):
+        self.write("base/bin/ls", b"full tool", 0o755)
+        (self.cwd / "base/bin/dir").symlink_to("ls")
+        self.write("base/bin/cat", b"original")
+        source = self.write("tool", b"unpatched\n")
+        patch = self.write("tool.patch", b"--- a/tool\n+++ b/tool\n@@ -1 +1 @@\n-unpatched\n+patched\n")
+        archive = self.cwd / "tool.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(source, arcname="tool-1/tool")
+        data = archive.read_bytes()
+        self.write("tool.toml", f'''
+            [source]
+            directory = "tool-1"
+            bytes = {len(data)}
+            sha256 = "{hashlib.sha256(data).hexdigest()}"
+            [package]
+            name = "tool"
+            version = "1"
+            preserve_existing = true
+            patches = ["tool.patch"]
+            install = [
+                ["mkdir", "{{destdir}}/bin"],
+                ["cp", "tool", "{{destdir}}/bin/tool"],
+                ["cp", "tool", "{{destdir}}/bin/dir"],
+                ["ln", "-s", "tool", "{{destdir}}/bin/ls"],
+                ["ln", "-s", "tool", "{{destdir}}/bin/cat"],
+            ]
+        '''.encode())
+        self.write("overlay.py", b"""import sys
+from pathlib import Path
+folder = Path(sys.argv[1]) / 'bin'
+folder.mkdir(parents=True)
+(folder / 'cat').write_bytes(b'overlay')
+""")
+        self.assemble('''
+            layers = ["base"]
+            export_directory = true
+            [native]
+            packages = [{ recipe="tool.toml", archive="tool.tar.gz" }]
+            [hooks.overlay]
+            script = "overlay.py"
+            interpreter = ["python3", "-IB"]
+        ''')
+        folder = self.result / "rootfs/bin"
+        self.assertEqual((folder / "ls").read_bytes(), b"full tool")
+        self.assertEqual(os.readlink(folder / "dir"), "ls")
+        self.assertEqual((folder / "tool").read_bytes(), b"patched\n")
+        self.assertEqual((folder / "cat").read_bytes(), b"overlay")
+        record = json.loads((self.result / "build.json").read_bytes())
+        pkg, = record["packages"]
+        self.assertTrue(pkg["preserve_existing"])
+        self.assertFalse(pkg["host"])
+        self.assertFalse(pkg["staging"])
+        self.assertEqual(pkg["patches"], [{"path": str(patch),
+                                          "sha256": hashlib.sha256(patch.read_bytes()).hexdigest()}])
 
     def test_x86_64_program(self):
         # A static ELF64 header with one executable PT_LOAD, never run on the host.
@@ -127,7 +342,7 @@ class Assembly(AssemblyCase):
         self.write("overlay/etc/file", b"must not escape")
         for layers in ('["base", "overlay"]', '["overlay", "base"]'):
             with self.subTest(layers=layers):
-                self.reject(f'output = "result"\nlayers = {layers}')
+                self.reject(f'output = "result"\nexport_directory = true\nlayers = {layers}')
                 self.assertEqual(list(outside.iterdir()), [])
 
     def test_other_elf_targets(self):
@@ -161,6 +376,7 @@ class Assembly(AssemblyCase):
         self.reject('output = "result"\ndirectories = ["/tmp"]')
         for extra in (
             'layres = []',
+            'export_directory = "true"',
             'directories = ["/etc/../tmp"]',
             'permissions = [{ path="/etc", mode=0o755, recursive=true }]',
             'permissions = [{ path="/etc", uid=1, typo=true }]',

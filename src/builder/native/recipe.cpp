@@ -23,6 +23,43 @@ Args strings(const toml::table& doc, string_view key) {
     return result;
 }
 
+bool enabled(const toml::table& doc, string_view key) {
+    if (!doc.contains(key)) {
+        return false;
+    }
+    const auto value = doc[key].value_exact<bool>();
+    if (!value) {
+        throw std::invalid_argument("Expected boolean: " + string(key));
+    }
+    return *value;
+}
+
+// A flat argv remains a single command. No shell parsing in either form.
+std::vector<Args> commands(const toml::table& spec, string_view key) {
+    if (!spec.contains(key)) {
+        return {};
+    }
+    const auto& values = items(spec, key);
+    if (values.empty()) {
+        throw std::invalid_argument("Empty command: " + string(key));
+    }
+    if (values.front().is_string()) {
+        return {strings(spec, key)};
+    }
+    std::vector<Args> result;
+    for (const auto& node : values) {
+        const auto* args = node.as_array();
+        if (!args || args->empty()) {
+            throw std::invalid_argument("Expected nonempty argv in " + string(key));
+        }
+        auto& command = result.emplace_back();
+        for (const auto& arg : *args) {
+            command.push_back(text(arg, key));
+        }
+    }
+    return result;
+}
+
 fs::path relativePath(const toml::table& doc, string_view key) {
     fs::path path = field(doc, key);
     if (path.is_absolute() || path.lexically_normal() != path || *path.begin() == ".." ||
@@ -53,6 +90,21 @@ RecipeInput input(const toml::table& doc, string_view rule) {
 
 Source source(const toml::table& doc, const toml::table& selection, RecipeInput& input) {
     knownKeys(doc, "source");
+    if (doc.contains("local")) {
+        if (doc.size() != 1 || selection.contains("archive") || selection.contains("archive_dir")) {
+            throw std::invalid_argument("Do not combine source.local and archive fields");
+        }
+        auto root = input.recipe.parent_path();
+        for (const auto& part : relativePath(doc, "local")) {
+            root /= part;
+            if (!fs::is_directory(fs::symlink_status(root))) {
+                throw std::invalid_argument("Expected local source directory: " + root.string());
+            }
+        }
+        Source local;
+        local.local = root;
+        return local;
+    }
     const auto size = doc["bytes"].value_exact<std::int64_t>();
     if (!size || *size <= 0) {
         throw std::invalid_argument("Expected positive source.bytes");
@@ -72,10 +124,20 @@ Source source(const toml::table& doc, const toml::table& selection, RecipeInput&
         }
         input.archive = resolvedPath(selection, "archive_dir", "native") / name;
     }
+    const bool file = doc.contains("filename");
+    if (file == doc.contains("directory")) {
+        throw std::invalid_argument("Specify exactly one source.directory or source.filename");
+    }
+    const auto name = relativePath(doc, file ? "filename" : "directory");
+    if (name.has_parent_path()) {
+        throw std::invalid_argument("Expected a single source name");
+    }
     return {.download = {.url = url,
                          .bytes = static_cast<std::uintmax_t>(*size),
                          .digest = field(doc, "sha256")},
-            .directory = relativePath(doc, "directory")};
+            .directory = file ? fs::path{} : name,
+            .filename = file ? name : fs::path{},
+            .local = {}};
 }
 
 Package package(const toml::table& selection) {
@@ -94,10 +156,51 @@ Package package(const toml::table& selection) {
     }
     pkg.version = field(spec, "version");
     pkg.depends = strings(spec, "depends");
-    pkg.configure = strings(spec, "configure");
-    pkg.build = strings(spec, "build");
-    pkg.install = strings(spec, "install");
-    if (pkg.install.empty()) {
+    pkg.host = enabled(spec, "host");
+    pkg.staging = enabled(spec, "staging");
+    pkg.autotools = enabled(spec, "autotools");
+    pkg.cmake = enabled(spec, "cmake");
+    pkg.strip = enabled(spec, "strip");
+    pkg.preserve_existing = enabled(spec, "preserve_existing");
+    if (spec.contains("runtime_files")) {
+        pkg.runtime_files = strings(spec, "runtime_files");
+        if (!pkg.staging || pkg.runtime_files.empty()) {
+            throw std::invalid_argument("runtime_files requires staging and a nonempty selection");
+        }
+        for (const auto& glob : pkg.runtime_files) {
+            const fs::path path(glob);
+            if (path.is_absolute() || path.lexically_normal().native() != glob ||
+                *path.begin() == ".." || !path.has_filename() || path == ".") {
+                throw std::invalid_argument("Invalid runtime pattern: " + glob);
+            }
+        }
+    }
+    for (const auto& patch : strings(spec, "patches")) {
+        const fs::path path(patch);
+        if (path.is_absolute() || path.lexically_normal() != path || *path.begin() == ".." ||
+            !fs::is_regular_file(pkg.input.recipe.parent_path() / path)) {
+            throw std::invalid_argument("Invalid package patch: " + patch);
+        }
+        pkg.patches.push_back(pkg.input.recipe.parent_path() / path);
+    }
+    pkg.prepare = commands(spec, "prepare");
+    pkg.configure_args = strings(spec, "configure_args");
+    pkg.configure = commands(spec, "configure");
+    pkg.build = commands(spec, "build");
+    pkg.install = commands(spec, "install");
+    pkg.post_install = commands(spec, "post_install");
+    if (pkg.host && (pkg.staging || pkg.strip)) {
+        throw std::invalid_argument("Host package cannot use target staging or strip: " + pkg.name);
+    }
+    if (pkg.autotools && pkg.cmake) {
+        throw std::invalid_argument("Choose either autotools or cmake: " + pkg.name);
+    }
+    const bool managed = pkg.autotools || pkg.cmake;
+    if (managed ? spec.contains("configure") : spec.contains("configure_args")) {
+        throw std::invalid_argument(
+            "Use configure_args for Autotools/CMake or configure for custom recipes");
+    }
+    if (!managed && pkg.install.empty()) {
         throw std::invalid_argument("Missing install command for " + pkg.name);
     }
     return pkg;
@@ -109,16 +212,21 @@ Toolchain toolchain(const toml::table& selection) {
     const auto doc = toml::parse_file(sdk.input.recipe.string());
     knownKeys(doc, "sdk_recipe");
     sdk.source = source(section(doc, "source"), selection, sdk.input);
+    if (!sdk.source.filename.empty() || !sdk.source.local.empty()) {
+        throw std::invalid_argument("Toolchain requires a source archive");
+    }
     const auto& spec = section(doc, "toolchain");
     knownKeys(spec, "toolchain");
     sdk.architecture = field(spec, "architecture");
     sdk.cross_prefix = relativePath(spec, "cross_prefix").string();
     sdk.sysroot = relativePath(spec, "sysroot").string();
+    sdk.cflags = strings(spec, "cflags");
     if (doc.contains("runtime")) {
         const auto& runtime = section(doc, "runtime");
         knownKeys(runtime, "runtime");
         sdk.runtime_files = strings(runtime, "files");
         sdk.exclude = strings(runtime, "exclude");
+        sdk.strip = enabled(runtime, "strip");
         if (runtime.contains("links")) {
             for (const auto& [name, target] : section(runtime, "links")) {
                 const fs::path guest(name.str());
@@ -141,6 +249,15 @@ NativeProfile parseNative(const toml::table& doc, const fs::path& output,
     NativeProfile native;
     native.cache = doc.contains("cache") ? resolvedPath(doc, "cache", "native")
                                          : output.parent_path() / ".lightroot-cache";
+    native.package_cache = enabled(doc, "package_cache");
+    native.export_sdk = enabled(doc, "export_sdk");
+    native.sdk_archive = enabled(doc, "sdk_archive");
+    if (native.export_sdk && !doc.contains("toolchain")) {
+        throw std::invalid_argument("native.export_sdk requires a toolchain");
+    }
+    if (native.sdk_archive && !native.export_sdk) {
+        throw std::invalid_argument("native.sdk_archive requires export_sdk");
+    }
     native.jobs = optionalNumber(doc, "jobs").value_or(1);
     if (native.jobs == 0) {
         throw std::invalid_argument("native.jobs must be positive");

@@ -123,6 +123,7 @@ AssemblyProfile parseAssembly(const toml::table& doc) {
     knownKeys(input, "assemble");
     AssemblyProfile result;
     result.output = resolvedPath(input, "output", "assemble");
+    result.export_directory = flag(input, "export_directory");
     result.required = paths(input, "required");
     result.elf.programs = paths(input, "programs");
     result.elf.static_programs = paths(input, "static_programs");
@@ -151,6 +152,9 @@ AssemblyProfile parseAssembly(const toml::table& doc) {
         }
     }
     auto& spec = result.inputs;
+    if (input.contains("base_archive")) {
+        spec.base_archive = resolvedPath(input, "base_archive", "assemble");
+    }
     spec.layers = paths(input, "layers");
     spec.directories = paths(input, "directories");
     if (const auto* files = input.get("files")) {
@@ -158,8 +162,10 @@ AssemblyProfile parseAssembly(const toml::table& doc) {
             spec.files.emplace(path.str(), fs::absolute(text(source, "files")));
         }
     }
-    if (spec.layers.empty() && spec.files.empty() && !result.native && !result.overlay) {
-        throw std::invalid_argument("Expected source layers, files, packages or an overlay");
+    if (spec.base_archive.empty() && spec.layers.empty() && spec.files.empty() && !result.native &&
+        !result.overlay) {
+        throw std::invalid_argument(
+            "Expected a base archive, layers, files, packages or an overlay");
     }
     if (const auto* links = input.get("links")) {
         for (const auto& [path, target] : table(*links, "links")) {

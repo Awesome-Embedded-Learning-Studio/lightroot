@@ -1,0 +1,23 @@
+[source]
+url = "https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz"
+bytes = 2188254
+sha256 = "8da4319102f24abbf7fff5ce9c416af848df163b29590e666d334cc1927f006f"
+directory = "eudev-3.2.14"
+
+[package]
+name = "eudev"
+version = "3.2.14"
+staging = true
+autotools = true
+strip = true
+depends = ["host-gperf", "host-eudev", "kmod", "util-linux-libs"]
+configure_args = [
+    "--sbindir=/sbin", "--libexecdir=/lib", "--with-rootlibdir=/lib", "--enable-split-usr",
+    "--enable-kmod", "--enable-blkid", "--enable-hwdb", "--disable-static",
+    "--disable-manpages", "--disable-rule-generator", "--disable-selinux",
+]
+post_install = [
+    ["install", "-Dm755", "{recipe}/S10udevd", "{destdir}/etc/init.d/S10udevd"],
+    ["{host}/bin/udevadm", "hwdb", "--update", "--usr", "--root", "{destdir}"],
+    ["test", "-s", "{destdir}/lib/udev/hwdb.bin"],
+]
