@@ -4,7 +4,7 @@ lightroot_library(lightroot_checksum base::checksum checksum/sha256.cpp)
 target_link_libraries(lightroot_checksum PRIVATE OpenSSL::Crypto)
 
 lightroot_library(lightroot_logging base::logging logging/log.cpp)
-target_link_libraries(lightroot_logging PRIVATE spdlog::spdlog)
+target_link_libraries(lightroot_logging PRIVATE lr_spdlog)
 
 lightroot_library(lightroot_process base::process process/command.cpp process/hook.cpp)
 

@@ -7,7 +7,7 @@
 使用普通用户，在 x86_64 Linux 上的本地文件系统中操作。源码包会运行各自的构建脚本，只构建可信的配方。构建路径不要有空格，部分上游 Makefile 和 Autotools 会把路径当成多个参数。Ubuntu 24.04 的依赖可用以下命令准备：
 
 ```bash
-sudo apt-get install build-essential cmake libspdlog-dev libarchive-dev libelf-dev \
+sudo apt-get install build-essential cmake libarchive-dev libelf-dev \
     libcurl4-openssl-dev libssl-dev pkg-config ca-certificates autoconf automake \
     libtool gettext gawk bison flex bc file patch texinfo python3
 ```
