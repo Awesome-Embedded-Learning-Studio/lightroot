@@ -16,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Check LightRoot TOML without downloading sources or running build steps.",
         epilog=(
             "Recipes are always checked. File arguments are relative to the current directory. "
-            "Example: python3 tools/validate --strict-order config/cinux/x86_64.toml"
+            "Example: python3 tools/validate --strict-order config/imx6ull/arm.toml"
         ),
     )
     parser.add_argument(

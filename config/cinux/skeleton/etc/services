@@ -1,4 +1,0 @@
-domain 53/udp
-domain 53/tcp
-http 80/tcp
-https 443/tcp
