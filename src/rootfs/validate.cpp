@@ -1,8 +1,10 @@
 #include "rootfs/validate.hpp"
+#include "base/fileio/file.hpp"
 
 #include <archive.h>
 #include <archive_entry.h>
 #include <gelf.h>
+#include <nlohmann/json.hpp>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -57,7 +59,7 @@ public:
             }
             path raw = archive_entry_pathname(e);
             path key = "/";
-            if (raw.native().size() > 4096) {
+            if (raw.native().size() > rootfs::MAX_PATH_LENGTH) {
                 throw runtime_error("oversized tar pathname");
             }
             for (const auto& part : raw) {
@@ -71,7 +73,7 @@ public:
             const char* hard = archive_entry_hardlink(e);
             const char* sym = archive_entry_symlink(e);
             path target = (hard != nullptr) ? path("/") / hard : path((sym != nullptr) ? sym : "");
-            if (target.native().size() > 4096) {
+            if (target.native().size() > rootfs::MAX_PATH_LENGTH) {
                 throw runtime_error("oversized link: " + key.string());
             }
             // Only plain tar is enabled. After a header, the consumed byte count
@@ -253,6 +255,8 @@ public:
     ElfImage(const ElfImage&) = delete;
     ElfImage& operator=(const ElfImage&) = delete;
 
+    [[nodiscard]] GElf_Half machine() const noexcept { return header_.e_machine; }
+
     [[nodiscard]] ::Elf* handle() const { return elf_.get(); }
     [[nodiscard]] GElf_Half type() const { return header_.e_type; }
     [[nodiscard]] const std::vector<GElf_Phdr>& loads() const { return loads_; }
@@ -401,13 +405,15 @@ struct Program {
     bool has_entry;
     string interp;
     std::vector<string> needed;
+    GElf_Half machine;
 };
 
 Program readProgram(const ElfImage& image, bool dependencies) {
     Program result{.type = image.type(),
                    .has_entry = image.hasEntry(),
                    .interp = image.interp(),
-                   .needed = {}};
+                   .needed = {},
+                   .machine = image.machine()};
     if (dependencies && image.dynamic().p_type == PT_DYNAMIC) {
         result.needed = DynamicTable(image).sonames();
     }
@@ -444,20 +450,20 @@ bool packages(const string& status, const path& inventory, const string& probe,
     std::vector<std::array<string, 3>> rows;
     while (in) {
         auto f = fields(in, ':');
-        if (f["status"] != "install ok installed") {
+        // dpkg keeps held packages installed; only the wanted action differs.
+        if (f["status"] != "install ok installed" && f["status"] != "hold ok installed") {
             continue;
         }
         rows.push_back({f["package"], f["version"], f["architecture"]});
     }
     std::ranges::sort(rows);
-    std::ofstream out(inventory);
-    out << "package\tversion\tarchitecture\n";
+    std::string text = "package\tversion\tarchitecture\n";
     auto& bad = check["unexpected_architectures"] = json::array();
     for (const auto& [pkg, version, arch] : rows) {
         if (pkg.empty() || version.empty() || arch.empty()) {
             throw runtime_error("incomplete dpkg record");
         }
-        out << pkg << '\t' << version << '\t' << arch << '\n';
+        text += pkg + '\t' + version + '\t' + arch + '\n';
         if (pkg == probe) {
             check["package"] = {{"package", pkg}, {"version", version}, {"architecture", arch}};
         }
@@ -465,10 +471,7 @@ bool packages(const string& status, const path& inventory, const string& probe,
             bad.push_back({pkg, version, arch});
         }
     }
-    out.close();
-    if (!out) {
-        throw runtime_error("cannot write " + inventory.string());
-    }
+    writeFile(inventory, text);
     check["installed_count"] = rows.size();
     return !rows.empty() && (probe.empty() || check.contains("package")) && bad.empty();
 }
@@ -515,6 +518,7 @@ class RootfsChecks {
             {"gid", m.gid},
             {"executable", executable},
             {"e_machine", target_.machine},
+            {"e_machine_code", elf.machine},
             {"interp", elf.interp},
         };
         if (dependencies) {
@@ -568,6 +572,7 @@ class RootfsChecks {
                {{"requested", name},
                 {"final", key},
                 {"e_machine", target_.machine},
+                {"e_machine_code", elf.machine},
                 {"e_type", elf.type},
                 {"interp", elf.interp},
                 {"needed", elf.needed},
@@ -617,8 +622,8 @@ public:
 };
 } // namespace
 
-json validateAssembly(const path& archive, const rootfs::Tree& tree,
-                      const std::vector<path>& required, const rootfs::ElfChecks& elf) {
+ValidationReport validateAssembly(const path& archive, const rootfs::Tree& tree,
+                                  const std::vector<path>& required, const rootfs::ElfChecks& elf) {
     ElfTarget target{};
     if (!elf.architecture.empty() || !elf.programs.empty() || !elf.static_programs.empty()) {
         target = elfTarget(elf.architecture);
@@ -626,7 +631,8 @@ json validateAssembly(const path& archive, const rootfs::Tree& tree,
             target.library_dirs = elf.library_dirs;
         }
     }
-    return RootfsChecks(archive, std::move(target)).assembly(tree, required, elf);
+    const auto report = RootfsChecks(archive, std::move(target)).assembly(tree, required, elf);
+    return ValidationReport(report.dump());
 }
 
 RootfsValidator::RootfsValidator(std::string distro, std::string suite, std::string probe,
@@ -634,12 +640,12 @@ RootfsValidator::RootfsValidator(std::string distro, std::string suite, std::str
     : distro_(std::move(distro)), suite_(std::move(suite)), probe_(std::move(probe)),
       target_(std::move(target)) {}
 
-json RootfsValidator::validate(const path& archive, const path& inventory) const {
+ValidationReport RootfsValidator::validate(const path& archive, const path& inventory) const {
     // A fresh RootfsChecks per call: the tar index and the check list never
     // leak between runs, and the validator itself stays reusable.
     auto report = RootfsChecks(archive, elfTarget(target_.machine))
                       .run(distro_, suite_, inventory, probe_, target_.architecture);
     report["archive"] = archive;
-    return report;
+    return ValidationReport(report.dump());
 }
 } // namespace lightroot

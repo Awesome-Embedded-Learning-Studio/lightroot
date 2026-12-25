@@ -1,5 +1,8 @@
 add_executable(lightroot
     main.cpp
+    command_line.cpp
+    command/verify.cpp
+    command/worker.cpp
     command_line.hpp
     command/verify.hpp
     command/worker.hpp)

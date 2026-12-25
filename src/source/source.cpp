@@ -1,6 +1,8 @@
 #include "source/source.hpp"
 
 #include "base/checksum/sha256.hpp"
+#include "base/fileio/file.hpp"
+#include "base/fileio/temporary_directory.hpp"
 
 #include <algorithm>
 #include <archive.h>
@@ -17,16 +19,6 @@
 namespace lightroot {
 namespace fs = std::filesystem;
 namespace {
-struct Scratch {
-    fs::path path;
-
-    ~Scratch() {
-        if (!path.empty()) {
-            std::error_code ec;
-            fs::remove_all(path, ec);
-        }
-    }
-};
 
 void populate(const DownloadCache& cache, const Download& file, const fs::path& local) {
     if (cache.hit(file)) {
@@ -50,18 +42,11 @@ void populate(const DownloadCache& cache, const Download& file, const fs::path& 
 
     // Verify the private copy, not the external file, before atomic publication.
     fs::create_directories(cache.path());
-    auto pattern = (cache.path() / ".source-XXXXXX").string();
-    if (mkdtemp(pattern.data()) == nullptr) {
-        throw std::system_error(errno, std::generic_category(), "Cannot stage source archive");
-    }
-    const Scratch stage{pattern};
-    const auto copy = stage.path / "archive";
+    const TemporaryDirectory stage(cache.path(), ".source", "Cannot stage source archive");
+    const auto copy = stage.path() / "archive";
     fs::copy_file(local, copy);
     fs::permissions(copy, fs::perms::owner_read | fs::perms::owner_write);
-    if (fs::file_size(copy) != file.bytes || sha256(copy) != file.digest) {
-        throw std::runtime_error("Source checksum mismatch: " + local.string());
-    }
-    fs::rename(copy, cache.fileFor(file));
+    cache.publish(file, copy, local.string());
 }
 
 fs::path memberPath(const char* name, const fs::path& directory) {
@@ -121,7 +106,7 @@ void extract(const fs::path& file, const fs::path& root, const fs::path& directo
     check(input, archive_read_support_filter_xz(input));
     check(input, archive_read_support_filter_zstd(input));
     check(input, archive_read_support_format_tar(input));
-    check(input, archive_read_open_filename(input, file.c_str(), 65536));
+    check(input, archive_read_open_filename(input, file.c_str(), IO_BUFFER_SIZE));
 
     // Reject absolute input names before prefixing our own absolute root. This
     // keeps extraction independent of the process working directory.
@@ -202,7 +187,7 @@ fs::path SourceFetcher::unpack(const Source& source, const fs::path& destination
     if (mkdir(destination.c_str(), 0700) != 0) {
         throw std::system_error(errno, std::generic_category(), destination.string());
     }
-    Scratch scratch{destination};
+    TemporaryDirectory scratch{destination};
     const auto root = fs::canonical(destination);
     populate(cache_, source.download, local);
     const auto cached = cache_.fileFor(source.download);
@@ -211,7 +196,7 @@ fs::path SourceFetcher::unpack(const Source& source, const fs::path& destination
     } else {
         extract(cached, root, name);
     }
-    scratch.path.clear();
+    scratch.release();
     return single ? root : root / name;
 }
 } // namespace lightroot

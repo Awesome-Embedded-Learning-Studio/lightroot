@@ -1,5 +1,7 @@
 #include "image/ext2.hpp"
 
+#include "base/fileio/descriptor.hpp"
+#include "base/linux/rename.hpp"
 #include "base/process/command.hpp"
 
 #include <cerrno>
@@ -28,32 +30,29 @@ public:
     explicit TemporaryImage(const fs::path& output)
         : name_((output.parent_path() / ".lightroot-ext2-XXXXXX").string()),
           fd_(mkostemp(name_.data(), O_CLOEXEC)) {
-        if (fd_ < 0) {
+        if (fd_.get() < 0) {
             fail("cannot create temporary ext2 image", output);
         }
     }
     TemporaryImage(const TemporaryImage&) = delete;
     TemporaryImage& operator=(const TemporaryImage&) = delete;
     ~TemporaryImage() {
-        close(fd_);
         if (!name_.empty()) {
             unlink(name_.c_str());
         }
     }
 
-    [[nodiscard]] int get() const noexcept { return fd_; }
+    [[nodiscard]] int get() const noexcept { return fd_.get(); }
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
 
     void publish(const fs::path& output) {
-        if (renameat2(AT_FDCWD, name_.c_str(), AT_FDCWD, output.c_str(), RENAME_NOREPLACE) < 0) {
-            fail("cannot publish ext2 image", output);
-        }
+        renameNoReplace(name_, output);
         name_.clear();
     }
 
 private:
     std::string name_;
-    int fd_;
+    FileDescriptor fd_;
 };
 
 } // namespace

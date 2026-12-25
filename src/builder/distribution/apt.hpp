@@ -103,8 +103,8 @@ private:
      * @return The one InRelease file the single mirror produced. */
     [[nodiscard]] fs::path updateIndex() const;
 
-    /** @brief Streams the essential archives' tarballs through one tar into
-     * the root.
+    /** @brief Streams each essential package's tarball through its own tar
+     * into the root.
      * @param [in] root The empty target root.
      * @param [in] archives The archive cache directory.
      * @param [in] plan The plan a previous plan() call produced. */

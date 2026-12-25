@@ -1,6 +1,7 @@
 #include "builder/native/sdk.hpp"
 
 #include "base/fileio/file.hpp"
+#include <nlohmann/json.hpp>
 
 #include <sstream>
 #include <stdexcept>
@@ -186,8 +187,9 @@ json manifest(const Toolchain& tool, const json& record) {
 } // namespace
 
 void exportSdk(const NativeProfile& profile, const fs::path& work, const fs::path& output,
-               const json& record) {
+               std::string_view record) {
     const auto& tool = profile.toolchain.value();
+    const json record_json = json::parse(std::string(record));
     const auto sdk = output / "sdk";
     if (!fs::is_directory(fs::symlink_status(output)) || !fs::create_directory(sdk)) {
         throw std::runtime_error("Cannot create fresh SDK directory: " + sdk.string());
@@ -199,7 +201,7 @@ void exportSdk(const NativeProfile& profile, const fs::path& work, const fs::pat
     fs::create_directory(sdk / "cmake");
     writeFile(sdk / "cmake/lightroot-toolchain.cmake", cmakeFile(tool, flags));
     writeFile(sdk / "environment-setup", environment(tool, flags));
-    writeFile(sdk / "sdk.json", manifest(tool, record).dump(2) + "\n");
+    writeFile(sdk / "sdk.json", manifest(tool, record_json).dump(2) + "\n");
     copyTree(work / "sdk" / tool.source.directory, sdk / "toolchain");
     copyTree(work / "host", sdk / "host");
     copyTree(work / "staging", sdk / "staging");

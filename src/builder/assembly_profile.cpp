@@ -42,7 +42,6 @@ string field(const toml::table& doc, string_view key) {
     throw std::invalid_argument("Missing field: " + string(key));
 }
 
-namespace {
 bool flag(const toml::table& doc, string_view key) {
     if (!doc.contains(key)) {
         return false;
@@ -54,6 +53,7 @@ bool flag(const toml::table& doc, string_view key) {
     return *value;
 }
 
+namespace {
 unsigned number(const toml::table& doc, string_view key) {
     const auto value = doc[key].value_exact<std::int64_t>();
     if (!value || *value < 0 ||

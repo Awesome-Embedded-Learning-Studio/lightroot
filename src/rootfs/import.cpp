@@ -1,3 +1,5 @@
+#include "base/fileio/descriptor.hpp"
+#include "base/fileio/file.hpp"
 #include "rootfs/assembly.hpp"
 
 #include <algorithm>
@@ -11,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
 
@@ -18,29 +21,15 @@ namespace lightroot::rootfs {
 namespace {
 namespace fs = std::filesystem;
 
-class RegularFile {
-public:
-    RegularFile(const fs::path& path, int flags)
-        : fd_(open(path.c_str(), flags | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600)) {
-        if (fd_ < 0) {
-            throw std::system_error(errno, std::generic_category(), path.string());
-        }
+// The archive and every file extracted from it must be regular files, so
+// libarchive's offsets and the trailer checks mean the same thing.
+off_t regularFileSize(const FileDescriptor& file) {
+    struct stat status{};
+    if (fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode)) {
+        throw std::runtime_error("Expected a regular file for base archive import");
     }
-    RegularFile(const RegularFile&) = delete;
-    RegularFile& operator=(const RegularFile&) = delete;
-    ~RegularFile() { close(fd_); }
-    [[nodiscard]] int fd() const { return fd_; }
-    [[nodiscard]] off_t size() const {
-        struct stat status{};
-        if (fstat(fd_, &status) != 0 || !S_ISREG(status.st_mode)) {
-            throw std::runtime_error("Expected a regular file for base archive import");
-        }
-        return status.st_size;
-    }
-
-private:
-    int fd_;
-};
+    return status.st_size;
+}
 
 fs::path guestPath(archive_entry* header) {
     const char* raw = archive_entry_pathname(header);
@@ -59,8 +48,9 @@ fs::path guestPath(archive_entry* header) {
         name.remove_suffix(1);
     }
     const fs::path relative(name);
-    if (name.empty() || name.size() >= 4096 || relative.is_absolute() || !relative.has_filename() ||
-        *relative.begin() == ".." || name == "." || relative.lexically_normal().native() != name) {
+    if (name.empty() || name.size() >= MAX_PATH_LENGTH || relative.is_absolute() ||
+        !relative.has_filename() || *relative.begin() == ".." || name == "." ||
+        relative.lexically_normal().native() != name) {
         throw std::runtime_error("Unsafe base archive pathname: " + std::string(raw));
     }
     return fs::path("/") / relative;
@@ -75,15 +65,15 @@ std::uint32_t guestId(la_int64_t id) {
 
 // Libarchive accepts a tar ending at a block boundary even without an end marker.
 // Require both zero blocks and reject any hidden second archive after the marker.
-void checkTrailer(const RegularFile& input, off_t end) {
+void checkTrailer(const FileDescriptor& input, off_t end) {
     constexpr off_t BLOCK = 512;
-    const auto size = input.size();
+    const auto size = regularFileSize(input);
     if (size % BLOCK != 0 || size - end < 2 * BLOCK) {
         throw std::runtime_error("Truncated base archive trailer");
     }
     std::array<char, 16384> bytes;
     while (end < size) {
-        const auto n = pread(input.fd(), bytes.data(), bytes.size(), end);
+        const auto n = pread(input.get(), bytes.data(), bytes.size(), end);
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -100,13 +90,14 @@ Tree importArchive(const fs::path& path, const fs::path& work) {
     if (work.empty() || !fs::is_directory(fs::symlink_status(work)) || !fs::is_empty(work)) {
         throw std::invalid_argument("Base archive needs an empty work directory");
     }
-    const RegularFile input(path, O_RDONLY);
-    const auto size = input.size();
+    const FileDescriptor input =
+        FileDescriptor::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    const auto size = regularFileSize(input);
     std::unique_ptr<archive, decltype(&archive_read_free)> reader(archive_read_new(),
                                                                   archive_read_free);
     auto* tar = reader.get();
     if (!tar || archive_read_support_format_tar(tar) != ARCHIVE_OK ||
-        archive_read_open_fd(tar, input.fd(), 65536) != ARCHIVE_OK) {
+        archive_read_open_fd(tar, input.get(), IO_BUFFER_SIZE) != ARCHIVE_OK) {
         throw std::runtime_error("Cannot open plain base archive: " + path.string());
     }
     Tree tree;
@@ -134,13 +125,15 @@ Tree importArchive(const fs::path& path, const fs::path& work) {
         if (S_ISREG(entry.mode)) {
             // Never materialize a guest pathname, symlink or device in the workspace.
             entry.source = work / std::to_string(tree.size());
-            const RegularFile file(entry.source, O_WRONLY | O_CREAT | O_EXCL);
-            if (archive_read_data_into_fd(tar, file.fd()) != ARCHIVE_OK || file.size() != length) {
+            const FileDescriptor file = FileDescriptor::open(
+                entry.source, O_WRONLY | O_CREAT | O_EXCL | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+            if (archive_read_data_into_fd(tar, file.get()) != ARCHIVE_OK ||
+                regularFileSize(file) != length) {
                 throw std::runtime_error("Cannot read base archive file: " + guest.string());
             }
         } else if (S_ISLNK(entry.mode)) {
             const char* link = archive_entry_symlink(header);
-            if (!link || !*link || std::string_view(link).size() > 4096) {
+            if (!link || !*link || std::string_view(link).size() > MAX_PATH_LENGTH) {
                 throw std::runtime_error("Invalid base archive symlink: " + guest.string());
             }
             entry.link = link;

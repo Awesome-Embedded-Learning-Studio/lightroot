@@ -2,7 +2,8 @@
 
 #include "builder/native/recipe.hpp"
 
-#include <nlohmann/json.hpp>
+#include <filesystem>
+#include <string_view>
 
 namespace lightroot {
 
@@ -16,9 +17,9 @@ namespace lightroot {
  * @param[in] profile Native inputs, including an external toolchain.
  * @param[in] work Build workspace with the SDK, host and staging directories.
  * @param[in] output Private output directory, published by the caller on success.
- * @param[in] record Build inputs for the SDK manifest.
+ * @param[in] record Serialized build record for the SDK manifest.
  */
 void exportSdk(const NativeProfile& profile, const std::filesystem::path& work,
-               const std::filesystem::path& output, const nlohmann::json& record);
+               const std::filesystem::path& output, std::string_view record);
 
 } // namespace lightroot

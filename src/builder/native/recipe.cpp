@@ -23,17 +23,6 @@ Args strings(const toml::table& doc, string_view key) {
     return result;
 }
 
-bool enabled(const toml::table& doc, string_view key) {
-    if (!doc.contains(key)) {
-        return false;
-    }
-    const auto value = doc[key].value_exact<bool>();
-    if (!value) {
-        throw std::invalid_argument("Expected boolean: " + string(key));
-    }
-    return *value;
-}
-
 // A flat argv remains a single command. No shell parsing in either form.
 std::vector<Args> commands(const toml::table& spec, string_view key) {
     if (!spec.contains(key)) {
@@ -156,12 +145,12 @@ Package package(const toml::table& selection) {
     }
     pkg.version = field(spec, "version");
     pkg.depends = strings(spec, "depends");
-    pkg.host = enabled(spec, "host");
-    pkg.staging = enabled(spec, "staging");
-    pkg.autotools = enabled(spec, "autotools");
-    pkg.cmake = enabled(spec, "cmake");
-    pkg.strip = enabled(spec, "strip");
-    pkg.preserve_existing = enabled(spec, "preserve_existing");
+    pkg.host = flag(spec, "host");
+    pkg.staging = flag(spec, "staging");
+    pkg.autotools = flag(spec, "autotools");
+    pkg.cmake = flag(spec, "cmake");
+    pkg.strip = flag(spec, "strip");
+    pkg.preserve_existing = flag(spec, "preserve_existing");
     if (spec.contains("runtime_files")) {
         pkg.runtime_files = strings(spec, "runtime_files");
         if (!pkg.staging || pkg.runtime_files.empty()) {
@@ -226,7 +215,7 @@ Toolchain toolchain(const toml::table& selection) {
         knownKeys(runtime, "runtime");
         sdk.runtime_files = strings(runtime, "files");
         sdk.exclude = strings(runtime, "exclude");
-        sdk.strip = enabled(runtime, "strip");
+        sdk.strip = flag(runtime, "strip");
         if (runtime.contains("links")) {
             for (const auto& [name, target] : section(runtime, "links")) {
                 const fs::path guest(name.str());
@@ -249,9 +238,9 @@ NativeProfile parseNative(const toml::table& doc, const fs::path& output,
     NativeProfile native;
     native.cache = doc.contains("cache") ? resolvedPath(doc, "cache", "native")
                                          : output.parent_path() / ".lightroot-cache";
-    native.package_cache = enabled(doc, "package_cache");
-    native.export_sdk = enabled(doc, "export_sdk");
-    native.sdk_archive = enabled(doc, "sdk_archive");
+    native.package_cache = flag(doc, "package_cache");
+    native.export_sdk = flag(doc, "export_sdk");
+    native.sdk_archive = flag(doc, "sdk_archive");
     if (native.export_sdk && !doc.contains("toolchain")) {
         throw std::invalid_argument("native.export_sdk requires a toolchain");
     }

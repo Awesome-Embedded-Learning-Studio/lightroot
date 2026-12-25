@@ -1,7 +1,9 @@
 add_executable(proto_tests proto.cpp)
 target_link_libraries(proto_tests PRIVATE lightroot_compiler_options
-    lightroot::profile lightroot::distribution::apt lightroot::rootfs::validator
-    lightroot::base::fileio lightroot::base::process lightroot::base::network)
+    lightroot::profile lightroot::distribution::apt lightroot::rootfs::assembler
+    lightroot::rootfs::validator
+    lightroot::base::fileio lightroot::base::linux lightroot::base::process lightroot::base::network
+    nlohmann_json::nlohmann_json)
 add_test(NAME prototype COMMAND proto_tests WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
 find_package(Python3 3.9 QUIET COMPONENTS Interpreter)

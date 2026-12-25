@@ -1,3 +1,5 @@
+# 开发的一些私有配置
+AGENTS.local.md
 # build artifacts
 build/
 build-*/

@@ -1,3 +1,6 @@
+#include "rootfs/archive.hpp"
+#include "base/fileio/descriptor.hpp"
+#include "base/fileio/file.hpp"
 #include "rootfs/assembly.hpp"
 
 #include <archive.h>
@@ -7,6 +10,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
 
@@ -14,33 +18,17 @@ namespace lightroot::rootfs {
 namespace {
 namespace fs = std::filesystem;
 
-class File {
-public:
-    File(const fs::path& path, unsigned flags)
-        : fd_(open(path.c_str(), static_cast<int>(flags | O_CLOEXEC | O_NOFOLLOW), 0600)) {
-        if (fd_ < 0) {
-            throw std::system_error(errno, std::generic_category(), path.string());
-        }
-    }
-    File(const File&) = delete;
-    File& operator=(const File&) = delete;
-    ~File() { close(fd_); }
-    [[nodiscard]] int fd() const { return fd_; }
-
-private:
-    int fd_;
-};
-
 class TarWriter {
 public:
-    explicit TarWriter(const fs::path& path) : file_(path, O_CREAT | O_EXCL | O_WRONLY) {
+    explicit TarWriter(const fs::path& path)
+        : file_(FileDescriptor::open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW)) {
         if (!writer_ || !header_) {
             throw std::bad_alloc();
         }
         check(archive_write_set_format_pax_restricted(writer_.get()));
         // Preserve Linux path bytes independently of the process locale.
         check(archive_write_set_options(writer_.get(), "hdrcharset=BINARY"));
-        check(archive_write_open_fd(writer_.get(), file_.fd()));
+        check(archive_write_open_fd(writer_.get(), file_.get()));
     }
 
     void add(const fs::path& path, const Entry& entry) {
@@ -66,7 +54,7 @@ public:
 
     void finish() {
         check(archive_write_close(writer_.get()));
-        if (fsync(file_.fd()) != 0) {
+        if (fsync(file_.get()) != 0) {
             throw std::system_error(errno, std::generic_category(), "sync rootfs archive");
         }
     }
@@ -80,16 +68,17 @@ private:
     }
 
     void addFile(const fs::path& source) {
-        const File input(source, O_RDONLY | O_NONBLOCK);
+        const FileDescriptor input =
+            FileDescriptor::open(source, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
         struct stat info{};
-        if (fstat(input.fd(), &info) != 0 || !S_ISREG(info.st_mode)) {
+        if (fstat(input.get(), &info) != 0 || !S_ISREG(info.st_mode)) {
             throw std::runtime_error("Invalid input file: " + source.string());
         }
         archive_entry_set_size(header_.get(), info.st_size);
         check(archive_write_header(writer_.get(), header_.get()));
         off_t total = 0;
         for (;;) {
-            const auto n = read(input.fd(), buffer_.data(), buffer_.size());
+            const auto n = read(input.get(), buffer_.data(), buffer_.size());
             if (n == 0) {
                 break;
             }
@@ -106,12 +95,12 @@ private:
         }
     }
 
-    File file_;
+    FileDescriptor file_;
     std::unique_ptr<archive, decltype(&archive_write_free)> writer_{archive_write_new(),
                                                                     archive_write_free};
     std::unique_ptr<archive_entry, decltype(&archive_entry_free)> header_{archive_entry_new(),
                                                                           archive_entry_free};
-    std::array<char, 65536> buffer_{};
+    std::array<char, IO_BUFFER_SIZE> buffer_{};
 };
 } // namespace
 

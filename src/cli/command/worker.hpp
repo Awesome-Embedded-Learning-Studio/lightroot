@@ -1,11 +1,6 @@
 #pragma once
 
-#include "builder/build.hpp"
-
-#include <filesystem>
 #include <optional>
-#include <stdexcept>
-#include <string_view>
 
 namespace lightroot::cli {
 
@@ -28,16 +23,7 @@ public:
      * @return The process exit code on a worker invocation, nothing otherwise.
      * @throws std::invalid_argument When --worker appears without exactly one path.
      */
-    [[nodiscard]] static std::optional<int> tryRun(int argc, const char* const* argv) {
-        if (argc <= 1 || std::string_view(argv[1]) != "--worker") {
-            return std::nullopt;
-        }
-        if (argc != 3) {
-            throw std::invalid_argument("Invalid worker invocation");
-        }
-        InstallWorker(std::filesystem::path(argv[2])).run();
-        return 0;
-    }
+    [[nodiscard]] static std::optional<int> tryRun(int argc, const char* const* argv);
 };
 
 } // namespace lightroot::cli

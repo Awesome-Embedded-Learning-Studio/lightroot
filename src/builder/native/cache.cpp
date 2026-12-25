@@ -1,7 +1,10 @@
 #include "builder/native/cache.hpp"
 
 #include "base/checksum/sha256.hpp"
+#include "base/fileio/descriptor.hpp"
 #include "base/fileio/file.hpp"
+#include "base/fileio/temporary_directory.hpp"
+#include "base/linux/rename.hpp"
 #include "base/logging/log.hpp"
 
 #include <cerrno>
@@ -138,21 +141,16 @@ string packageKey(const Package& pkg, const BuildResults& built, const string& e
 class KeyLock {
 public:
     explicit KeyLock(const fs::path& path)
-        : fd_(open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600)) {
-        if (fd_ < 0 || flock(fd_, LOCK_EX) != 0) {
-            const int error = errno;
-            if (fd_ >= 0) {
-                close(fd_);
-            }
-            throw std::system_error(error, std::generic_category(), "Locking " + path.string());
+        : fd_(FileDescriptor::open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW)) {
+        if (flock(fd_.get(), LOCK_EX) != 0) {
+            throw std::system_error(errno, std::generic_category(), "Locking " + path.string());
         }
     }
-    ~KeyLock() { close(fd_); }
     KeyLock(const KeyLock&) = delete;
     KeyLock& operator=(const KeyLock&) = delete;
 
 private:
-    int fd_;
+    FileDescriptor fd_;
 };
 
 using Layers = std::map<string, fs::path>;
@@ -194,26 +192,18 @@ void copyTree(const fs::path& source, const fs::path& target) {
 }
 
 void publish(const fs::path& entry, const string& key, const Layers& layers) {
-    auto pattern = (entry.parent_path() / ".install-XXXXXX").string();
-    if (!mkdtemp(pattern.data())) {
-        throw std::system_error(errno, std::generic_category(), "Creating package cache workspace");
-    }
-    struct Temporary {
-        fs::path path;
-        ~Temporary() {
-            std::error_code ec;
-            fs::remove_all(path, ec);
-        }
-    } temp{pattern};
+    const TemporaryDirectory temp(entry.parent_path(), ".install",
+                                  "Creating package cache workspace");
     for (const auto& [name, path] : layers) {
-        copyTree(path, temp.path / name);
+        copyTree(path, temp.path() / name);
     }
-    writeFile(temp.path / "manifest.json", manifest(temp.path, key, layers));
+    writeFile(temp.path() / "manifest.json", manifest(temp.path(), key, layers));
     // Swap corrupt entries into the private temporary path for cleanup. A reader
     // using the same key cannot observe a half-written installation.
-    const auto flags = fs::exists(fs::symlink_status(entry)) ? RENAME_EXCHANGE : RENAME_NOREPLACE;
-    if (renameat2(AT_FDCWD, temp.path.c_str(), AT_FDCWD, entry.c_str(), flags) != 0) {
-        throw std::system_error(errno, std::generic_category(), "Publishing " + entry.string());
+    if (fs::exists(fs::symlink_status(entry))) {
+        renameExchange(temp.path(), entry);
+    } else {
+        renameNoReplace(temp.path(), entry);
     }
 }
 

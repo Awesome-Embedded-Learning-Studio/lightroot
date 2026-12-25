@@ -34,7 +34,7 @@ public:
     /**
      * @brief Create a new private destination and return its absolute source directory.
      * @param[in] source The pinned source to fetch and unpack.
-     * @param[in] destination Directory under which the private work directory is created.
+     * @param[in] destination The private work directory to create; it must not exist yet.
      * @param[in] local Optional path of a local archive used on a cache miss.
      * @return The absolute path of the unpacked source directory.
      *

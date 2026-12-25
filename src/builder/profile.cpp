@@ -48,6 +48,10 @@ namespace {
 using profile_detail::knownKeys;
 using profile_detail::resolvedPath;
 
+// std::regex is expensive to build; both patterns live for the whole process.
+const std::regex MIRROR_URL(R"(https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)*/?)");
+const std::regex PACKAGE_NAME("[a-z0-9][a-z0-9+.-]*[a-z0-9.]");
+
 std::string distributionField(const toml::table& dist, std::string_view key) {
     auto value = dist[key].value_exact<std::string>();
     if (!value || value->empty()) {
@@ -128,9 +132,7 @@ private:
         }
         profile_.keyring = "/usr/share/keyrings/" + profile_.name + "-archive-keyring.gpg";
         profile_.mirror = distributionField(dist, "mirror");
-        if (!std::regex_match(
-                profile_.mirror,
-                std::regex(R"(https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)*/?)"))) {
+        if (!std::regex_match(profile_.mirror, MIRROR_URL)) {
             throw std::invalid_argument("Expected a single HTTPS URL in distribution.mirror");
         }
         if (profile_.mirror.back() == '/') {
@@ -145,10 +147,9 @@ private:
         if (include == nullptr) {
             throw std::invalid_argument("Expected packages.include array");
         }
-        const std::regex valid_package("[a-z0-9][a-z0-9+.-]*[a-z0-9.]");
         for (const auto& item : *include) {
             auto name = item.value_exact<std::string>();
-            if (!name || !std::regex_match(*name, valid_package)) {
+            if (!name || !std::regex_match(*name, PACKAGE_NAME)) {
                 throw std::invalid_argument("Invalid package name in packages.include");
             }
             if (*name != profile_.key_package &&
@@ -158,7 +159,7 @@ private:
         }
         if (packages.contains("probe")) {
             const auto probe = packages["probe"].value_exact<std::string>();
-            if (!probe || !std::regex_match(*probe, valid_package)) {
+            if (!probe || !std::regex_match(*probe, PACKAGE_NAME)) {
                 throw std::invalid_argument("Invalid package name in packages.probe");
             }
             if (std::ranges::find(profile_.include, *probe) == profile_.include.end()) {

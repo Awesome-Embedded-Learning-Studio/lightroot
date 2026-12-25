@@ -1,14 +1,27 @@
+#include "base/fileio/descriptor.hpp"
 #include "base/fileio/file.hpp"
+#include "base/fileio/temporary_directory.hpp"
+#include "base/linux/rename.hpp"
 #include "base/network/download_cache.hpp"
 #include "base/process/command.hpp"
 #include "builder/distribution/apt.hpp"
 #include "builder/profile.hpp"
 #include "rootfs/validate.hpp"
 
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <filesystem>
+#include <format>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 namespace {
@@ -34,21 +47,6 @@ void rejects(std::string_view needle, Fn f, Arguments&&... args) {
     }
     throw std::runtime_error("Expected error: " + std::string(needle));
 }
-
-struct Scratch {
-    fs::path path;
-    Scratch() {
-        char pattern[] = "/tmp/lightroot-test-XXXXXX";
-        if (mkdtemp(pattern) == nullptr) {
-            throw std::runtime_error("mkdtemp failed");
-        }
-        path = pattern;
-    }
-    ~Scratch() {
-        std::error_code ec;
-        fs::remove_all(path, ec);
-    }
-};
 
 Profile editedProfile(std::string_view original, std::string_view replacement) {
     auto text = readFile("config/debian/trixie.toml");
@@ -200,25 +198,75 @@ void archiveWithoutProbe(const fs::path& dir) {
     fs::copy_file("/bin/sh", root / "bin/sh");
     writeFile(root / "etc/os-release", "ID=debian\nVERSION_CODENAME=trixie\n");
     const auto status = root / "var/lib/dpkg/status";
-    writeFile(status,
-              "Package: dash\nStatus: install ok installed\nVersion: 1\nArchitecture: amd64\n");
+    writeFile(
+        status,
+        "Package: dash\nStatus: install ok installed\nVersion: 1\nArchitecture: amd64\n\n"
+        "Package: kept\nStatus: hold ok installed\nVersion: 2\nArchitecture: amd64\n\n"
+        "Package: gone\nStatus: deinstall ok config-files\nVersion: 3\nArchitecture: amd64\n");
     const Command pack{Args{"tar", "--owner=0", "--group=0", "-C", root, "-cf", tar, "."}};
     pack.run();
     const RootfsValidator validator{"debian", "trixie", ""};
     const auto report = validator.validate(tar, inventory);
-    require(report.at("all_pass").get<bool>() && report.at("checks").size() == 3,
+    require(report.allPass() && report.checkIds() ==
+                                    std::vector<std::string>{"os-release", "dpkg-status", "bin-sh"},
             "basic validation without a package probe");
-    require(readFile(inventory) == "package\tversion\tarchitecture\ndash\t1\tamd64\n",
-            "inventory without a package probe");
+    require(readFile(inventory) ==
+                "package\tversion\tarchitecture\ndash\t1\tamd64\nkept\t2\tamd64\n",
+            "held packages count as installed, removed ones do not");
     const RootfsValidator wrong_arch{"debian", "trixie", "", {"armhf", "arm"}};
     rejects("arm ELF", &RootfsValidator::validate, wrong_arch, tar, inventory);
     rejects("/usr/bin/wget", &RootfsValidator::validate,
             RootfsValidator{"debian", "trixie", "wget"}, tar, inventory);
+    // A probe whose loader and library are absent fails two checks, not the run.
+    fs::create_directories(root / "usr/bin");
+    fs::copy_file("/bin/sh", root / "usr/bin/wget");
+    const Command with_probe{Args{"tar", "--owner=0", "--group=0", "-C", root, "-cf", tar, "."}};
+    with_probe.run();
+    const auto broken = RootfsValidator{"debian", "trixie", "wget"}.validate(tar, inventory);
+    bool interpreter_passed = true;
+    bool libraries_passed = true;
+    for (const auto& check : json::parse(broken.dumpChecks())) {
+        if (check["id"] == "interpreter") {
+            interpreter_passed = check["pass"].get<bool>();
+        }
+        if (check["id"] == "shared-libs") {
+            libraries_passed = check["pass"].get<bool>();
+        }
+    }
+    require(!broken.allPass() && !interpreter_passed && !libraries_passed,
+            "a missing loader and a missing library fail their checks");
+    // A soname that resolves to something that is not an ELF image throws.
+    fs::create_directories(root / "lib/x86_64-linux-gnu");
+    writeFile(root / "lib/x86_64-linux-gnu/libc.so.6", "not elf");
+    with_probe.run();
+    rejects("ELF", &RootfsValidator::validate, RootfsValidator{"debian", "trixie", "wget"}, tar,
+            inventory);
+    fs::remove_all(root / "lib");
+    fs::remove_all(root / "usr/bin");
     writeFile(status, "");
     pack.run();
-    require(!validator.validate(tar, inventory).at("all_pass").get<bool>(), "empty inventory");
+    require(!validator.validate(tar, inventory).allPass(), "empty inventory");
 }
 #endif
+
+void importLongNames(const fs::path& dir) {
+    // A member name past the ustar limit travels through a GNU long-name
+    // entry and still lands in the tree and the metadata check.
+    const auto root = dir / "names";
+    const std::string component(120, 'n');
+    fs::create_directories(root / component / component);
+    writeFile(root / component / component / "leaf", "x");
+    const auto tar = dir / "names.tar";
+    const Command pack{Args{"tar", "-b", "1", "-cf", tar, "-C", root, "."}};
+    pack.run();
+    const auto work = dir / "work";
+    fs::create_directories(work);
+    const auto tree = rootfs::importArchive(tar, work);
+    const auto leaf = "/" / fs::path(component) / component / "leaf";
+    require(tree.contains(leaf) && S_ISREG(tree.at(leaf).mode), "a long member name imports");
+    const auto report = validateAssembly(tar, tree, {}, {});
+    require(report.allPass(), "imported metadata matches the long-name archive");
+}
 
 void processOutput(const fs::path& dir) {
     const Command expansion{Args{"printf", "%s", "$(false)"}};
@@ -243,17 +291,190 @@ void processOutput(const fs::path& dir) {
     rejects("false exited", &Command::pipeTo, failing, passing);
     rejects("false exited", &Command::pipeTo, passing, failing);
 }
+
+void fileHandles(const fs::path& dir) {
+    const auto file = dir / "descriptor.txt";
+    writeFile(file, "abc");
+    int released = -1;
+    {
+        auto fd = FileDescriptor::open(file, O_RDONLY);
+        require(fd.get() >= 0, "open returns a descriptor");
+        char byte = 0;
+        require(pread(fd.get(), &byte, 1, 1) == 1 && byte == 'b', "descriptor reads the file");
+        FileDescriptor moved = std::move(fd);
+        require(fd.get() < 0 && moved.get() >= 0, "move empties the source handle");
+        released = moved.release();
+        require(moved.get() < 0, "release empties the handle");
+    }
+    require(fcntl(released, F_GETFD) >= 0, "release keeps the descriptor open");
+    close(released);
+
+    FileDescriptor adopted(open(file.c_str(), O_RDONLY));
+    const int raw = adopted.get();
+    require(raw >= 0, "an adopted descriptor is open");
+    adopted = FileDescriptor();
+    require(fcntl(raw, F_GETFD) < 0 && errno == EBADF, "assignment closes the held descriptor");
+    rejects((dir / "missing").string(), &FileDescriptor::open, dir / "missing", O_RDONLY,
+            static_cast<mode_t>(0600));
+}
+
+void temporaryDirectories(const fs::path& dir) {
+    fs::path released;
+    {
+        TemporaryDirectory temp(dir, ".probe");
+        require(fs::is_directory(temp.path()) && temp.path().parent_path() == dir &&
+                    temp.path().filename().string().starts_with(".probe-"),
+                "temporary directory sits under its parent with its prefix");
+        writeFile(temp.path() / "file", "x");
+        TemporaryDirectory moved = std::move(temp);
+        require(temp.path().empty() && fs::is_directory(moved.path()),
+                "move hands the directory over");
+        released = moved.release();
+    }
+    require(fs::exists(released / "file"), "release keeps the directory");
+
+    fs::path staged;
+    {
+        TemporaryDirectory stage(dir, ".stage");
+        staged = stage.path();
+        renameNoReplace(released, stage.path() / "moved");
+        require(!fs::exists(released) && fs::exists(stage.path() / "moved" / "file"),
+                "renameNoReplace moves a tree");
+        writeFile(stage.path() / "other", "y");
+        rejects((stage.path() / "other").string(),
+                [&] { renameNoReplace(stage.path() / "moved", stage.path() / "other"); });
+        renameExchange(stage.path() / "moved", stage.path() / "other");
+        require(readFile(stage.path() / "moved") == "y" &&
+                    readFile(stage.path() / "other" / "file") == "x",
+                "renameExchange swaps two paths");
+    }
+    require(!fs::exists(staged), "destruction removes the directory tree");
+    rejects((dir / "missing").string(),
+            [&](const fs::path& parent) { TemporaryDirectory missing(parent, ".never"); },
+            dir / "missing");
+}
+void deviceRanges() {
+    // Every boundary of a device range is refused before any entry is made.
+    const auto build = [](const rootfs::Device& device) {
+        rootfs::Assembly spec;
+        spec.devices.push_back(device);
+        return rootfs::assemble(spec);
+    };
+    const auto single =
+        build(rootfs::Device{.path = "/dev/null", .major_number = 1, .minor_number = 3});
+    require(single.contains("/dev/null") && S_ISCHR(single.at("/dev/null").mode) &&
+                single.at("/dev/null").minor_number == 3,
+            "a single device lands in the tree as a character node");
+    const auto family = build(rootfs::Device{
+        .path = "/dev/tty", .major_number = 5, .minor_number = 0, .start = 0, .count = 4});
+    require(family.contains("/dev/tty0") && family.contains("/dev/tty3") &&
+                family.at("/dev/tty3").minor_number == 3,
+            "a device family appends its index and advances the minor number");
+    rejects("Invalid device range", build, rootfs::Device{.path = "/dev/a", .count = 0});
+    rejects("Invalid device range", build, rootfs::Device{.path = "/dev/a", .count = 2});
+    rejects("Invalid device range", build,
+            rootfs::Device{.path = "/dev/a", .start = 0, .count = 4097});
+    rejects("Invalid device range", build, rootfs::Device{.path = "/dev/a", .major_number = 4096});
+    rejects("Invalid device range", build,
+            rootfs::Device{.path = "/dev/a", .minor_number = 0xfffff, .start = 0, .count = 2});
+    rejects("Invalid device range", build, rootfs::Device{.path = "/dev/a", .mode = 01000});
+    rejects("Invalid device range", build, rootfs::Device{.path = "/dev/a", .start = 0, .step = 0});
+    rootfs::Assembly twice;
+    twice.devices = {rootfs::Device{.path = "/dev/a", .major_number = 1, .minor_number = 4},
+                     rootfs::Device{.path = "/dev/a", .major_number = 1, .minor_number = 5}};
+    rejects("Duplicate device path",
+            [&] { [[maybe_unused]] const auto tree = rootfs::assemble(twice); });
+}
+
+// A minimal ustar header block with a correct checksum, for crafting archives
+// that tar itself would never produce.
+std::string tarHeader(const std::string& name, char type, std::uint64_t size) {
+    std::string block(512, '\0');
+    std::memcpy(block.data(), name.data(), std::min(name.size(), std::size_t{100}));
+    std::format_to(block.begin() + 100, "{:06o}", 0644);
+    std::format_to(block.begin() + 108, "{:06o}", 0);
+    std::format_to(block.begin() + 116, "{:06o}", 0);
+    std::format_to(block.begin() + 124, "{:011o}", size);
+    std::format_to(block.begin() + 136, "{:011o}", 0);
+    std::fill(block.begin() + 148, block.begin() + 156, ' ');
+    block[156] = type;
+    std::memcpy(block.data() + 257,
+                "ustar\0"
+                "00",
+                8);
+    unsigned sum = 0;
+    for (const char c : block) {
+        sum += static_cast<unsigned char>(c);
+    }
+    std::format_to(block.begin() + 148, "{:06o}", sum);
+    block[154] = '\0';
+    block[155] = ' ';
+    return block;
+}
+
+void malformedArchives(const fs::path& dir) {
+    // The validator refuses a broken archive before it checks any file in it.
+    const auto root = dir / "members";
+    fs::create_directories(root);
+    writeFile(root / "file", "x");
+    const auto tar = dir / "members.tar";
+    const Command pack{Args{"tar", "-b", "1", "-cf", tar, "-C", root, "file"}};
+    pack.run();
+    const auto bytes = readFile(tar);
+    const RootfsValidator validator{"debian", "trixie", ""};
+    const auto inventory = dir / "unused.tsv";
+
+    writeFile(dir / "truncated.tar", std::string_view(bytes).substr(0, 300));
+    rejects("cannot open tar", &RootfsValidator::validate, validator, dir / "truncated.tar",
+            inventory);
+
+    // A header whose size field is not octal fails the header check itself.
+    writeFile(root / "second", "y");
+    const Command pack_two{Args{"tar", "-b", "1", "-cf", tar, "-C", root, "file", "second"}};
+    pack_two.run();
+    std::string corrupt = readFile(tar);
+    std::fill(corrupt.begin() + 1024 + 124, corrupt.begin() + 1024 + 136, 'z');
+    writeFile(dir / "corrupt.tar", corrupt);
+    rejects("invalid tar header", &RootfsValidator::validate, validator, dir / "corrupt.tar",
+            inventory);
+
+    // The same header and data blocks twice, followed by the original trailer.
+    writeFile(dir / "twice.tar", bytes.substr(0, 1024) + bytes);
+    rejects("duplicate tar path", &RootfsValidator::validate, validator, dir / "twice.tar",
+            inventory);
+
+    // A GNU long-name entry whose name exceeds the guest path limit.
+    const std::string long_name(4200, 'd');
+    std::string crafted = tarHeader("././@LongLink", 'L', long_name.size());
+    crafted += long_name;
+    crafted.append(512 - long_name.size() % 512, '\0');
+    crafted += bytes;
+    writeFile(dir / "long.tar", crafted);
+    rejects("oversized tar pathname", &RootfsValidator::validate, validator, dir / "long.tar",
+            inventory);
+
+    // A directory where a regular file is required counts as a missing file.
+    fs::create_directories(root / "etc/os-release");
+    const auto directory = dir / "directory.tar";
+    const Command pack_directory{Args{"tar", "-b", "1", "-cf", directory, "-C", root, "etc"}};
+    pack_directory.run();
+    rejects("missing file in tar: /etc/os-release", &RootfsValidator::validate, validator,
+            directory, inventory);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
-    Scratch const scratch;
+    const TemporaryDirectory scratch("/tmp", ".lightroot-test");
     if (argc == 3) {
         const fs::path sample = argv[1];
         auto const profile = Profile::parse(readFile(argv[2]));
-        auto const tsv = scratch.path / "packages.tsv";
+        auto const tsv = scratch.path() / "packages.tsv";
         const RootfsValidator validator{profile.name, profile.suite, profile.probe};
         auto report = validator.validate(sample / "rootfs.tar", tsv);
-        require(report.at("checks").size() == 6 && report.at("all_pass").get<bool>(),
+        require(report.checkIds() == std::vector<std::string>{"os-release", "dpkg-status", "bin-sh",
+                                                              "program-elf", "interpreter",
+                                                              "shared-libs"} &&
+                    report.allPass(),
                 "Static checks failed");
         const auto repeat = validator.validate(sample / "rootfs.tar", tsv);
         require(repeat == report, "repeated validation returns the same report");
@@ -265,13 +486,18 @@ int main(int argc, char** argv) try {
     }
     profiles();
     packageProbes();
-    modePaths(scratch.path);
-    inventoryAndCache(scratch.path);
-    archiveLinks(scratch.path);
+    importLongNames(scratch.path());
+    deviceRanges();
+    malformedArchives(scratch.path());
+    fileHandles(scratch.path());
+    temporaryDirectories(scratch.path());
+    modePaths(scratch.path());
+    inventoryAndCache(scratch.path());
+    archiveLinks(scratch.path());
 #if defined(__x86_64__)
-    archiveWithoutProbe(scratch.path);
+    archiveWithoutProbe(scratch.path());
 #endif
-    processOutput(scratch.path);
+    processOutput(scratch.path());
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

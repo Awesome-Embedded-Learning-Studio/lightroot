@@ -1,8 +1,11 @@
 #include "builder/build.hpp"
 
 #include "base/checksum/sha256.hpp"
+#include "base/fileio/descriptor.hpp"
 #include "base/fileio/file.hpp"
+#include "base/fileio/temporary_directory.hpp"
 #include "base/linux/device_mounts.hpp"
+#include "base/linux/rename.hpp"
 #include "base/linux/root_filesystem.hpp"
 #include "base/logging/log.hpp"
 #include "base/network/download_cache.hpp"
@@ -32,14 +35,6 @@ std::string now() {
     return buffer;
 }
 
-fs::path temporary(const fs::path& parent, std::string_view prefix) {
-    std::string pattern = (parent / (std::string(prefix) + "-XXXXXX")).string();
-    if (mkdtemp(pattern.data()) == nullptr) {
-        throw std::system_error(errno, std::generic_category(), pattern);
-    }
-    return pattern;
-}
-
 void save(const fs::path& path, const json& value) {
     writeFile(path, value.dump(2) + "\n");
 }
@@ -59,37 +54,13 @@ json versions() {
 class Executable {
 public:
     Executable() : fd_(open("/proc/self/exe", O_PATH)) {}
-    ~Executable() {
-        if (fd_ >= 0) {
-            close(fd_);
-        }
-    }
-
     Executable(const Executable&) = delete;
     Executable& operator=(const Executable&) = delete;
 
-    [[nodiscard]] int fd() const noexcept { return fd_; }
+    [[nodiscard]] int fd() const noexcept { return fd_.get(); }
 
 private:
-    int fd_;
-};
-
-// A scratch directory under /tmp that dies with the build.
-class Workspace {
-public:
-    Workspace() : path_(temporary("/tmp", "lightroot")) {}
-    ~Workspace() {
-        std::error_code ec;
-        fs::remove_all(path_, ec);
-    }
-
-    Workspace(const Workspace&) = delete;
-    Workspace& operator=(const Workspace&) = delete;
-
-    [[nodiscard]] const fs::path& path() const noexcept { return path_; }
-
-private:
-    fs::path path_;
+    FileDescriptor fd_;
 };
 
 void launchInstaller(const fs::path& work) {
@@ -164,7 +135,10 @@ void BuildSession::resolveAndDownload(Context& ctx) const {
 
 void BuildSession::dispatchWorker(Context& ctx) {
     fs::create_directories(profile_.output.parent_path());
-    ctx.stage = temporary(profile_.output.parent_path(), ".lightroot-" + profile_.name);
+    // The stage outlives this step: verifyStage and publish read it, and a
+    // failed build leaves it behind for its install.log.
+    TemporaryDirectory stage(profile_.output.parent_path(), ".lightroot-" + profile_.name);
+    ctx.stage = stage.release();
     log("builder",
         "Installing offline in unshare, temporary log: " + (ctx.stage / "install.log").string());
     // The same TOML text that produced the plan travels to the worker.
@@ -182,20 +156,19 @@ void BuildSession::verifyStage(const Context& ctx) const {
     const auto archive = ctx.stage / "rootfs.tar";
     auto report = RootfsValidator(profile_.name, profile_.suite, profile_.probe)
                       .validate(archive, ctx.stage / "packages.tsv");
-    report["archive"] = "rootfs.tar";
-    report["archive_sha256"] = sha256(archive);
-    report["archive_bytes"] = fs::file_size(archive);
-    save(ctx.stage / "verify.json", report);
-    if (!report.at("all_pass").get<bool>()) {
+    const auto archive_sha = sha256(archive);
+    report.set("archive", "rootfs.tar");
+    report.set("archive_sha256", archive_sha);
+    report.set("archive_bytes", fs::file_size(archive));
+    writeFile(ctx.stage / "verify.json", report.dump(2) + "\n");
+    if (!report.allPass()) {
         throw std::runtime_error("Failed checks in " + (ctx.stage / "verify.json").string());
     }
     apt::Backend::checkInventory(ctx.stage / "packages.tsv", ctx.plan);
     json artifacts;
     for (const auto* file :
          {"rootfs.tar", "packages.tsv", "verify.json", "runtime.json", "install.log"}) {
-        const auto digest = ctx.stage / file == archive
-                                ? report.at("archive_sha256").get<std::string>()
-                                : sha256(ctx.stage / file);
+        const auto digest = ctx.stage / file == archive ? archive_sha : sha256(ctx.stage / file);
         artifacts[file] = {{"bytes", fs::file_size(ctx.stage / file)}, {"sha256", digest}};
     }
     auto include = profile_.include;
@@ -221,11 +194,7 @@ void BuildSession::verifyStage(const Context& ctx) const {
 void BuildSession::publish(const Context& ctx) const {
     // Stage on the destination filesystem. Never replace even a concurrently
     // created empty directory.
-    if (renameat2(AT_FDCWD, ctx.stage.c_str(), AT_FDCWD, profile_.output.c_str(),
-                  RENAME_NOREPLACE) < 0) {
-        throw std::system_error(errno, std::generic_category(),
-                                "Cannot publish " + profile_.output.string());
-    }
+    renameNoReplace(ctx.stage, profile_.output);
     log("builder", "Verified " + profile_.output.string());
 }
 
@@ -244,7 +213,7 @@ void BuildSession::run() {
                                  profile_.output.string());
     }
     checkHostAndProfile(ctx);
-    const Workspace workspace;
+    const TemporaryDirectory workspace("/tmp", "lightroot");
     ctx.work = workspace.path();
     resolveAndDownload(ctx);
     dispatchWorker(ctx);

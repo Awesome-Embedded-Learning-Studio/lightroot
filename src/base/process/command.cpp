@@ -1,4 +1,5 @@
 #include "base/process/command.hpp"
+#include "base/fileio/descriptor.hpp"
 
 #include <cerrno>
 #include <cstdio>
@@ -16,27 +17,6 @@ namespace {
 [[noreturn]] void fail(const std::string& what) {
     throw std::system_error(errno, std::generic_category(), what);
 }
-
-// An owned file descriptor that closes itself. Non-copyable so both ends of
-// a pipe stay single-owner: whichever path leaves the scope, including a
-// throw, closes exactly once and cannot double-close through a copy.
-class Fd {
-public:
-    explicit Fd(int fd = -1) noexcept : fd_(fd) {}
-    Fd(const Fd&) = delete;
-    Fd& operator=(const Fd&) = delete;
-
-    ~Fd() {
-        if (fd_ >= 0) {
-            close(fd_);
-        }
-    }
-
-    [[nodiscard]] int get() const noexcept { return fd_; }
-
-private:
-    int fd_;
-};
 
 int waitFor(pid_t pid) {
     int status = 0;
@@ -153,8 +133,8 @@ void Command::pipeTo(const Command& consumer) const {
             // their duplicates, our copies must close or a consumer waiting
             // for EOF would never see it. The inner scope closes both, on
             // the success path and through a throw alike.
-            const Fd read_end(ends[0]);
-            const Fd write_end(ends[1]);
+            const FileDescriptor read_end(ends[0]);
+            const FileDescriptor write_end(ends[1]);
             left = start(-1, write_end.get());
             right = consumer.start(read_end.get(), -1);
         }

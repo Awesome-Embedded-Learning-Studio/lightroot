@@ -23,10 +23,10 @@ struct Ext2Options {
 };
 
 /**
- * @brief Build a bare ext2 image from a trusted rootfs tar in a private output
- * directory.
+ * @brief Build a bare ext2 image from a trusted rootfs tar through a private
+ * temporary file.
  * @param[in] archive Path of the rootfs tar to copy into the image.
- * @param[in] output Directory that receives the published image.
+ * @param[in] output Path of the image file to publish.
  * @param[in] options Image size, inode count, block size and feature list.
  * @param[in] postprocess Optional callback invoked on the image before it is published.
  *

@@ -22,4 +22,14 @@ struct ElfChecks {
     std::vector<std::filesystem::path> programs, static_programs, library_dirs;
 };
 
+/**
+ * @brief Tells whether a file starts with the ELF magic.
+ *
+ * A coarse check ahead of stripping or of a full libelf parse.
+ *
+ * @param[in] path The file to inspect.
+ * @return True when the first four bytes are the ELF magic.
+ */
+[[nodiscard]] bool hasElfMagic(const std::filesystem::path& path);
+
 } // namespace lightroot::rootfs

@@ -57,6 +57,19 @@ public:
     [[nodiscard]] bool hit(const Download& file) const;
 
     /**
+     * @brief Verifies a staged copy against the size and the digest of @p file,
+     * then moves it to its cache path.
+     *
+     * @param [in] file Download the copy must match.
+     * @param [in] staged Path of the private copy to verify and move.
+     * @param [in] subject What to name in the error message, empty to name the
+     * URL or the staged path.
+     * @throws std::runtime_error When the copy fails the check.
+     */
+    void publish(const Download& file, const std::filesystem::path& staged,
+                 std::string_view subject = {}) const;
+
+    /**
      * @brief Brings every file into the cache, in parallel, skipping hits.
      *
      * @param [in] files Downloads to make present in the cache.

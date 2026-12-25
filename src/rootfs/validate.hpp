@@ -3,10 +3,11 @@
 #include "rootfs/assembly.hpp"
 #include "rootfs/debian_target.hpp"
 #include "rootfs/elf.hpp"
+#include "rootfs/report.hpp"
 
 #include <filesystem>
-#include <nlohmann/json.hpp>
 #include <string>
+#include <vector>
 
 namespace lightroot {
 
@@ -22,12 +23,14 @@ namespace lightroot {
  * @param[in] tree The planned tree the archive is expected to contain.
  * @param[in] required Guest paths that must exist in the archive.
  * @param[in] elf The ELF checks to run inside the guest.
- * @return A JSON report with one entry per check.
+ * @return A report with one entry per check.
+ * @throws std::runtime_error On a metadata mismatch, a missing file or an
+ * ELF image that cannot be parsed.
  */
-[[nodiscard]] nlohmann::json validateAssembly(const std::filesystem::path& archive,
-                                              const rootfs::Tree& tree,
-                                              const std::vector<std::filesystem::path>& required,
-                                              const rootfs::ElfChecks& elf);
+[[nodiscard]] ValidationReport validateAssembly(const std::filesystem::path& archive,
+                                                const rootfs::Tree& tree,
+                                                const std::vector<std::filesystem::path>& required,
+                                                const rootfs::ElfChecks& elf);
 
 /**
  * @brief Validates a rootfs tar archive against an expected distribution and suite.
@@ -53,13 +56,18 @@ public:
     /**
      * @brief Open the rootfs tar at archive, run every check and write the
      * installed-package inventory as TSV to inventory.
+     *
+     * Value comparisons land in the report with all_pass set to false. A
+     * missing file or an ELF image that cannot be parsed throws instead,
+     * because the remaining checks depend on it.
+     *
      * @param[in] archive Path of the rootfs tar archive to check.
      * @param[in] inventory Path of the TSV file to write.
-     * @return A JSON report carrying all_pass plus one entry per check.
-     * @throws std::runtime_error On an unusable archive or a failed check.
+     * @return A report carrying all_pass plus one entry per check.
+     * @throws std::runtime_error On an unusable archive.
      */
-    [[nodiscard]] nlohmann::json validate(const std::filesystem::path& archive,
-                                          const std::filesystem::path& inventory) const;
+    [[nodiscard]] ValidationReport validate(const std::filesystem::path& archive,
+                                            const std::filesystem::path& inventory) const;
 
 private:
     std::string distro_;

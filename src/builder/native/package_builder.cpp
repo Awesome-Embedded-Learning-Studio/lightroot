@@ -1,4 +1,5 @@
 #include "builder/native/package_builder.hpp"
+#include "base/fileio/file.hpp"
 
 #include "base/logging/log.hpp"
 #include "base/process/hook.hpp"
@@ -162,10 +163,7 @@ void configureCMake(const Package& package, const BuildContext& context, const f
               "-DCMAKE_INSTALL_PREFIX=" + (package.host ? context.host.string() : "/usr")};
     if (!package.host && !context.compiler.cross.empty()) {
         const auto toolchain = build / "lightroot-toolchain.cmake";
-        std::ofstream config;
-        config.exceptions(std::ios::failbit | std::ios::badbit);
-        config.open(toolchain, std::ios::noreplace);
-        config << R"cmake(set(CMAKE_SYSTEM_NAME Linux)
+        writeFileNew(toolchain, R"cmake(set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR "$ENV{LIGHTROOT_ARCH}")
 set(CMAKE_C_COMPILER "$ENV{CC}")
 set(CMAKE_CXX_COMPILER "$ENV{CXX}")
@@ -175,8 +173,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
-)cmake";
-        config.close();
+)cmake");
         args.push_back("-DCMAKE_TOOLCHAIN_FILE=" + toolchain.string());
         args.emplace_back("-DCMAKE_SKIP_INSTALL_RPATH=ON");
     }

@@ -6,15 +6,19 @@
 #include <map>
 #include <optional>
 #include <set>
-#include <sys/stat.h>
 #include <vector>
 
 namespace lightroot::rootfs {
 
 /**
  * @file assembly.hpp
- * @brief Types for assembling a guest root filesystem tree and writing it as a tar archive.
+ * @brief Types for assembling a guest root filesystem tree.
  */
+
+/**
+ * @brief The longest guest pathname accepted in a tree, an archive or a check.
+ */
+constexpr std::size_t MAX_PATH_LENGTH = 4096;
 
 /**
  * @brief A permission rule applied to guest paths after the tree is assembled.
@@ -39,7 +43,7 @@ struct Device {
     /**
      * @brief If present, append the index to the path, even for a single device.
      */
-    std::optional<unsigned> start;
+    std::optional<unsigned> start = {};
     unsigned count = 1, step = 1;
 };
 
@@ -60,10 +64,13 @@ struct Assembly {
 
 /**
  * @brief One archive entry: its metadata plus the source path or symlink target.
+ *
+ * mode carries the type bits and the permission bits, never setuid or setgid
+ * inherited from the host.
  */
 struct Entry {
     std::filesystem::path source, link;
-    mode_t mode = 0;
+    std::uint32_t mode = 0;
     std::uint32_t uid = 0, gid = 0;
     unsigned major_number = 0, minor_number = 0;
 };
@@ -91,28 +98,5 @@ using Tree = std::map<std::filesystem::path, Entry>;
  * Does not follow target symlinks and does not create device nodes.
  */
 [[nodiscard]] Tree assemble(const Assembly& spec, const std::filesystem::path& work = {});
-
-/**
- * @brief Write the tree as a new, plain tar archive.
- * @param[in] tree The assembled tree to serialize.
- * @param[in] destination Path of the tar file to create.
- *
- * Neither the inputs nor their owners are changed.
- */
-void writeArchive(const Tree& tree, const std::filesystem::path& destination);
-
-struct DirectoryExport {
-    bool ownership_preserved = false;
-    std::size_t skipped_devices = 0;
-    std::size_t stripped_setid = 0;
-};
-
-/**
- * @brief Export an assembled tree to a new directory in a private workspace.
- * Device nodes and setuid/setgid bits stay in the archive only. Only root can
- * restore guest ownership. Guest symlinks are copied verbatim, never traversed.
- */
-[[nodiscard]] DirectoryExport exportDirectory(const Tree& tree,
-                                              const std::filesystem::path& destination);
 
 } // namespace lightroot::rootfs

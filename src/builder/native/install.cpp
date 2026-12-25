@@ -1,5 +1,7 @@
 #include "builder/native/install.hpp"
 
+#include "rootfs/elf.hpp"
+
 #include <algorithm>
 #include <fnmatch.h>
 #include <fstream>
@@ -94,9 +96,7 @@ void stripInstallation(const fs::path& layer, const fs::path& cross, const Env& 
         if (!fs::is_regular_file(item.symlink_status())) {
             continue;
         }
-        std::ifstream file(item.path(), std::ios::binary);
-        char magic[4];
-        if (file.read(magic, sizeof magic) && std::string_view(magic, 4) == "\177ELF") {
+        if (rootfs::hasElfMagic(item.path())) {
             args.push_back(item.path().string());
         }
     }

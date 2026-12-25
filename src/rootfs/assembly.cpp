@@ -1,10 +1,13 @@
 #include "rootfs/assembly.hpp"
+#include "base/fileio/file.hpp"
+#include "rootfs/export.hpp"
 
 #include <array>
 #include <cerrno>
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
 
@@ -12,9 +15,13 @@ namespace lightroot::rootfs {
 namespace {
 namespace fs = std::filesystem;
 
+// The bits a tree entry keeps from its source: rwx plus the sticky bit,
+// never setuid or setgid. Elevation needs an explicit rule.
+constexpr mode_t PERMISSION_BITS = 0777 | S_ISVTX;
+
 void checkPath(const fs::path& path) {
-    if (!path.is_absolute() || path.native().size() > 4096 || path.native().contains('\0') ||
-        path.lexically_normal().native() != path.native() ||
+    if (!path.is_absolute() || path.native().size() > MAX_PATH_LENGTH ||
+        path.native().contains('\0') || path.lexically_normal().native() != path.native() ||
         (path != "/" && !path.has_filename())) {
         throw std::invalid_argument("Expected an absolute, normalized guest path: " +
                                     path.string());
@@ -54,7 +61,8 @@ void put(Tree& tree, const fs::path& path, Entry entry, bool preserve_existing =
 }
 
 Entry symlinkEntry(const fs::path& target) {
-    if (target.empty() || target.native().size() > 4096 || target.native().contains('\0')) {
+    if (target.empty() || target.native().size() > MAX_PATH_LENGTH ||
+        target.native().contains('\0')) {
         throw std::invalid_argument("Invalid symlink target: " + target.string());
     }
     Entry entry;
@@ -75,7 +83,7 @@ Entry inputEntry(const fs::path& source) {
     entry.source = source;
     // Never inherit a host setuid/setgid bit. Elevation requires an explicit rule.
     entry.mode = static_cast<mode_t>(fs::is_directory(status) ? S_IFDIR : S_IFREG) |
-                 (static_cast<mode_t>(status.permissions()) & 01777U);
+                 (static_cast<mode_t>(status.permissions()) & PERMISSION_BITS);
     return entry;
 }
 
@@ -134,7 +142,7 @@ void applyPermissions(Tree& tree, const Permissions& rule) {
 void exportFile(const fs::path& source, const fs::path& destination) {
     std::ifstream input(source, std::ios::binary);
     std::ofstream output(destination, std::ios::binary | std::ios::noreplace);
-    std::array<char, 65536> buffer;
+    std::array<char, IO_BUFFER_SIZE> buffer;
     while (input && output) {
         input.read(buffer.data(), buffer.size());
         output.write(buffer.data(), input.gcount());
@@ -232,7 +240,7 @@ DirectoryExport exportDirectory(const Tree& tree, const fs::path& destination) {
             throw std::system_error(errno, std::generic_category(), path.string());
         }
         if (!S_ISLNK(entry.mode)) {
-            fs::permissions(path, static_cast<fs::perms>(entry.mode & 01777U));
+            fs::permissions(path, static_cast<fs::perms>(entry.mode & PERMISSION_BITS));
             if ((entry.mode & (S_ISUID | S_ISGID)) != 0) {
                 ++result.stripped_setid;
             }

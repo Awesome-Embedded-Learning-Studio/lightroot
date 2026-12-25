@@ -1,5 +1,7 @@
 #include "base/checksum/sha256.hpp"
 
+#include "base/fileio/file.hpp"
+
 #include <array>
 #include <fstream>
 #include <memory>
@@ -39,7 +41,7 @@ std::string sha256(const fs::path& path) {
     if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1) {
         throw std::runtime_error("SHA256 initialization failed");
     }
-    std::array<char, 65536> bytes{};
+    std::array<char, IO_BUFFER_SIZE> bytes{};
     do {
         in.read(bytes.data(), bytes.size());
         if (EVP_DigestUpdate(ctx.get(), bytes.data(), in.gcount()) != 1) {

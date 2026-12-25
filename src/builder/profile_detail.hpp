@@ -71,6 +71,14 @@ void knownKeys(const toml::table& table, std::string_view rule);
 [[nodiscard]] std::string field(const toml::table& doc, std::string_view key);
 
 /**
+ * @brief Reads an optional boolean key, false when the key is absent.
+ * @param [in] doc The table holding the key.
+ * @param [in] key The key to read.
+ * @return The value, or false when the key is absent.
+ */
+[[nodiscard]] bool flag(const toml::table& doc, std::string_view key);
+
+/**
  * @brief Reads an optional unsigned integer key.
  * @param [in] doc The table holding the key.
  * @param [in] key The key to read.

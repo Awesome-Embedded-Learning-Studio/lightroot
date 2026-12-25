@@ -2,14 +2,19 @@
 
 #include "base/checksum/sha256.hpp"
 #include "base/fileio/file.hpp"
+#include "base/fileio/temporary_directory.hpp"
+#include "base/linux/rename.hpp"
 #include "base/logging/log.hpp"
 #include "builder/native/package_builder.hpp"
 #include "builder/native/sdk.hpp"
+#include "rootfs/archive.hpp"
+#include "rootfs/export.hpp"
 #include "rootfs/validate.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <system_error>
 
@@ -18,36 +23,28 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
+// The stage sits beside the destination so the final rename stays on one
+// filesystem.
+fs::path stageParent(const fs::path& destination) {
+    fs::create_directories(destination.parent_path());
+    return fs::canonical(destination.parent_path());
+}
+
 /// Only the artifacts subdirectory is published. SDKs and build trees remain private.
 class AssemblyWorkspace {
 public:
-    explicit AssemblyWorkspace(const fs::path& destination) : destination_(destination) {
-        fs::create_directories(destination.parent_path());
-        std::string pattern =
-            (fs::canonical(destination.parent_path()) / ".lightroot-XXXXXX").string();
-        if (mkdtemp(pattern.data()) == nullptr) {
-            throw std::system_error(errno, std::generic_category(), "Cannot stage rootfs");
-        }
-        stage_ = std::move(pattern);
-    }
+    explicit AssemblyWorkspace(const fs::path& destination)
+        : destination_(destination),
+          stage_(stageParent(destination), ".lightroot", "Cannot stage rootfs") {}
     AssemblyWorkspace(const AssemblyWorkspace&) = delete;
     AssemblyWorkspace& operator=(const AssemblyWorkspace&) = delete;
-    ~AssemblyWorkspace() {
-        std::error_code ec;
-        fs::remove_all(stage_, ec);
-    }
-    [[nodiscard]] fs::path work() const { return stage_ / "work"; }
-    [[nodiscard]] fs::path artifacts() const { return stage_ / "artifacts"; }
-    void publish() {
-        if (renameat2(AT_FDCWD, artifacts().c_str(), AT_FDCWD, destination_.c_str(),
-                      RENAME_NOREPLACE) < 0) {
-            throw std::system_error(errno, std::generic_category(),
-                                    "Cannot publish " + destination_.string());
-        }
-    }
+    [[nodiscard]] fs::path work() const { return stage_.path() / "work"; }
+    [[nodiscard]] fs::path artifacts() const { return stage_.path() / "artifacts"; }
+    void publish() { renameNoReplace(artifacts(), destination_); }
 
 private:
-    fs::path destination_, stage_;
+    fs::path destination_;
+    TemporaryDirectory stage_;
 };
 
 json artifact(const fs::path& path) {
@@ -181,14 +178,14 @@ void assembleInto(const AssemblyProfile& profile, const fs::path& output, const 
     log("assemble", "Writing " + std::to_string(tree.size()) + " entries to rootfs.tar");
     rootfs::writeArchive(tree, archive);
     auto report = lightroot::validateAssembly(archive, tree, profile.required, profile.elf);
-    if (!report.at("all_pass").get<bool>()) {
-        throw std::runtime_error("Rootfs verification failed: " + report.at("checks").dump());
+    if (!report.allPass()) {
+        throw std::runtime_error("Rootfs verification failed: " + report.dumpChecks());
     }
     json artifacts;
     artifacts["rootfs.tar"] = artifact(archive);
-    report["archive"] = "rootfs.tar";
-    report["archive_bytes"] = artifacts["rootfs.tar"]["bytes"];
-    report["archive_sha256"] = artifacts["rootfs.tar"]["sha256"];
+    report.set("archive", "rootfs.tar");
+    report.set("archive_bytes", artifacts["rootfs.tar"]["bytes"].get<std::uintmax_t>());
+    report.set("archive_sha256", artifacts["rootfs.tar"]["sha256"].get<std::string>());
     writeFile(output / "verify.json", report.dump(2) + "\n");
     artifacts["verify.json"] = artifact(output / "verify.json");
     if (profile.ext2) {
@@ -211,7 +208,7 @@ void assembleInto(const AssemblyProfile& profile, const fs::path& output, const 
     record["entries"] = tree.size();
     if (profile.native && profile.native->export_sdk) {
         log("sdk", "Exporting the cross-development kit");
-        exportSdk(*profile.native, work, output, record);
+        exportSdk(*profile.native, work, output, record.dump());
         artifacts["sdk/sdk.json"] = artifact(output / "sdk/sdk.json");
         if (profile.native->sdk_archive) {
             artifacts["sdk.tar.gz"] = artifact(output / "sdk.tar.gz");

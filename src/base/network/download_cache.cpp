@@ -1,10 +1,12 @@
 #include "base/network/download_cache.hpp"
 
 #include "base/checksum/sha256.hpp"
+#include "base/fileio/temporary_directory.hpp"
 #include "base/logging/log.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <curl/curl.h>
@@ -21,6 +23,7 @@ namespace lightroot {
 namespace fs = std::filesystem;
 namespace {
 class Transfer {
+    const DownloadCache& cache_;
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl_{curl_easy_init(), curl_easy_cleanup};
 
     void set(CURLoption key, auto value) {
@@ -31,7 +34,7 @@ class Transfer {
     }
 
 public:
-    Transfer() {
+    explicit Transfer(const DownloadCache& cache) : cache_(cache) {
         if (!curl_) {
             throw std::runtime_error("Cannot initialize libcurl");
         }
@@ -44,7 +47,7 @@ public:
         set(CURLOPT_TIMEOUT, 120L);
     }
 
-    void download(const Download& file, const fs::path& dest, const fs::path& tmp) {
+    void download(const Download& file, const fs::path& tmp) {
         set(CURLOPT_URL, file.url.c_str());
         set(CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(file.bytes));
         for (int attempt = 1; attempt <= 3; ++attempt) {
@@ -63,25 +66,30 @@ public:
             if (attempt == 3) {
                 throw std::runtime_error(file.url + ": " + curl_easy_strerror(rc));
             }
+            // Same pace as the CMake dependency fetch: wait as many seconds
+            // as the attempt number, and the reopened file drops the partial body.
+            std::this_thread::sleep_for(std::chrono::seconds(attempt));
         }
-        if (fs::file_size(tmp) != file.bytes || sha256(tmp) != file.digest) {
-            throw std::runtime_error("Download checksum mismatch: " + file.url);
-        }
-        fs::rename(tmp, dest);
+        cache_.publish(file, tmp);
     }
 };
+
+fs::path ensureDirectory(const fs::path& path) {
+    fs::create_directories(path);
+    return path;
+}
 
 class DownloadBatch {
     const DownloadCache& cache_;
     const std::vector<Download>& files_;
-    fs::path temp_;
+    TemporaryDirectory temp_;
     std::atomic_size_t next_, fetched_;
     std::exception_ptr failure_;
     std::mutex lock_;
 
     void work() {
         try {
-            Transfer transfer;
+            Transfer transfer{cache_};
             for (;;) {
                 auto const index = next_.fetch_add(1);
                 if (index >= files_.size()) {
@@ -91,7 +99,7 @@ class DownloadBatch {
                 if (cache_.hit(item)) {
                     continue;
                 }
-                transfer.download(item, cache_.fileFor(item), temp_ / std::to_string(index));
+                transfer.download(item, temp_.path() / std::to_string(index));
                 ++fetched_;
             }
         } catch (...) {
@@ -105,19 +113,8 @@ class DownloadBatch {
 
 public:
     DownloadBatch(const DownloadCache& cache, const std::vector<Download>& files)
-        : cache_(cache), files_(files) {
-        fs::create_directories(cache_.path());
-        auto pattern = (cache_.path() / ".download-XXXXXX").string();
-        if (mkdtemp(pattern.data()) == nullptr) {
-            throw std::runtime_error("Cannot create cache workspace");
-        }
-        temp_ = pattern;
-    }
-
-    ~DownloadBatch() {
-        std::error_code ec;
-        fs::remove_all(temp_, ec);
-    }
+        : cache_(cache), files_(files),
+          temp_(ensureDirectory(cache.path()), ".download", "Cannot create cache workspace") {}
 
     void run() {
         if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
@@ -160,5 +157,15 @@ fs::path DownloadCache::fileFor(const Download& file) const {
 
 void DownloadCache::fetch(const std::vector<Download>& files) const {
     DownloadBatch(*this, files).run();
+}
+
+void DownloadCache::publish(const Download& file, const fs::path& staged,
+                            std::string_view subject) const {
+    if (fs::file_size(staged) != file.bytes || sha256(staged) != file.digest) {
+        throw std::runtime_error("Checksum mismatch: " +
+                                 (subject.empty() ? (file.url.empty() ? staged.string() : file.url)
+                                                  : std::string(subject)));
+    }
+    fs::rename(staged, fileFor(file));
 }
 } // namespace lightroot
